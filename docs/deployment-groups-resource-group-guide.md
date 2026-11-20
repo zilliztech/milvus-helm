@@ -4,7 +4,69 @@
 
 Milvus Helm supports deployment groups for splitting selected Milvus components into multiple Kubernetes Deployments. A deployment group is a Kubernetes deployment unit. It can carry its own replica count, labels, annotations, environment variables, and scheduling rules.
 
-Deployment groups are independent from Milvus resource groups. If a group should join a Milvus resource group, inject the corresponding Milvus environment variable in that group and configure Milvus load settings explicitly.
+Deployment groups are conceptually independent from Milvus resource groups. If a group should join a Milvus resource group, inject the corresponding Milvus environment variable in that group and configure Milvus load settings explicitly. The legacy `replicaResourceGroups` value has additional compatibility behavior described below.
+
+## Relationship with `replicaResourceGroups`
+
+`replicaResourceGroups` is a backward-compatible convenience setting for QueryNode and StreamingNode resource group isolation. Deployment groups are a more general Kubernetes deployment mechanism. The table describes cluster mode with the chart-generated Milvus ConfigMap. If you set `customConfigMap`, configure the serving policy in that ConfigMap.
+
+| Values | QueryNode and StreamingNode Deployments | Milvus serving configuration |
+| --- | --- | --- |
+| Only `replicaResourceGroups` | One Deployment per listed resource group. Helm injects `MILVUS_SERVER_LABEL_RESOURCE_GROUP`. | Helm sets the cluster-level replica count and target resource groups, selects the first resource group as the StreamingNode primary resource group, and enables strict resource group isolation. |
+| Only component `groups` | One Deployment per group. Set `MILVUS_SERVER_LABEL_RESOURCE_GROUP` in `group.extraEnv` for per-group membership or in the component’s `extraEnv` to share a value across its groups. | Helm does not derive replica placement or target resource groups from component groups. Configure the serving policy explicitly. |
+| Both settings | `queryNode.groups` takes precedence for QueryNode Deployment and HPA rendering. `streamingNode.groups` takes precedence for StreamingNode Deployment rendering. Precedence is evaluated independently for each component. | `replicaResourceGroups` still configures the cluster-level replica and resource group serving policy. |
+
+`proxy.groups` and `dataNode.groups` do not interact with `replicaResourceGroups`.
+
+When both settings are present, make sure the resource groups injected by `queryNode.groups` and `streamingNode.groups` match the resource groups targeted by the Milvus serving configuration. Otherwise, Milvus can target resource groups that have no corresponding QueryNode or StreamingNode capacity. With strict resource group isolation enabled, the cluster may remain non-compliant or replicas may not become serviceable.
+
+## Migrating Existing `replicaResourceGroups` Configurations
+
+Existing users do not need to migrate. A configuration that only uses `replicaResourceGroups` keeps its existing rendering and Milvus configuration behavior.
+
+Migrate to component groups only when you need group-specific replica counts, labels, annotations, environment variables, or scheduling rules. Use the following procedure:
+
+1. Record the current resource group list and effective values of `queryCoord.clusterLevelLoadReplicaNumber`, `queryCoord.clusterLevelLoadResourceGroups`, `streaming.primaryResourceGroup`, and `streaming.strictResourceGroupIsolation.enabled`.
+2. Add matching `queryNode.groups` and `streamingNode.groups`. Set `MILVUS_SERVER_LABEL_RESOURCE_GROUP` in every resource-group-aware group. You can temporarily keep `replicaResourceGroups` so the existing Milvus serving policy remains configured, but the component groups will immediately take precedence for Deployment rendering.
+3. Use group names that differ from the old resource group suffixes, for example `dg-rg-a` instead of `rg-a`. Reusing the old suffix gives the new group the same Deployment name while changing its immutable Kubernetes Deployment selector from `milvus.io/resource-group` to `milvus.io/deployment-group`, which causes the Helm upgrade to fail.
+4. Apply the Helm upgrade and wait until the replacement QueryNode and StreamingNode capacity has registered in the expected resource groups. Check load-config compliance before proceeding.
+5. Move the serving policy to explicit Milvus configuration management or `extraConfigFiles`, then remove `replicaResourceGroups` in a later Helm upgrade.
+
+For example, the group name is a Kubernetes deployment identifier and does not need to equal its Milvus resource group:
+
+```yaml
+replicaResourceGroups:
+  - rg-a
+  - rg-b
+
+queryNode:
+  groups:
+    - name: dg-rg-a
+      replicas: 1
+      extraEnv:
+        - name: MILVUS_SERVER_LABEL_RESOURCE_GROUP
+          value: rg-a
+    - name: dg-rg-b
+      replicas: 1
+      extraEnv:
+        - name: MILVUS_SERVER_LABEL_RESOURCE_GROUP
+          value: rg-b
+
+streamingNode:
+  groups:
+    - name: dg-rg-a
+      replicas: 1
+      extraEnv:
+        - name: MILVUS_SERVER_LABEL_RESOURCE_GROUP
+          value: rg-a
+    - name: dg-rg-b
+      replicas: 1
+      extraEnv:
+        - name: MILVUS_SERVER_LABEL_RESOURCE_GROUP
+          value: rg-b
+```
+
+The current chart does not render the legacy per-resource-group Deployments and the replacement component-group Deployments for the same component at the same time. Switching to groups therefore replaces that component's Deployments. Plan a maintenance window. A zero-interruption migration requires a separate capacity-staging mechanism outside this chart or a future chart compatibility feature.
 
 ## Supported Components
 

@@ -326,6 +326,7 @@ The following table lists the configurable parameters of the Milvus Service and 
 | Parameter                                 | Description                                   | Default                                                 |
 |-------------------------------------------|-----------------------------------------------|---------------------------------------------------------|
 | `cluster.enabled`                         | Enable or disable Milvus Cluster mode         | `true`                                                 |
+| `replicaResourceGroups`                   | Backward-compatible QueryNode and StreamingNode resource group shortcut. Component `groups` take precedence for Deployment rendering, while this value still configures the serving policy in the chart-generated Milvus ConfigMap. | `[]` |
 | `route.enabled`                           | Enable OpenShift route                        | `false`                                                |
 | `route.hostname`                          | Hostname for the OpenShift route             | `""`                                                   |
 | `route.path`                             | Path for the OpenShift route                 | `""`                                                   |
@@ -467,7 +468,7 @@ The following table lists the configurable parameters of the Milvus Query Node c
 |-------------------------------------------|-----------------------------------------------|---------------------------------------------------------|
 | `queryNode.enabled`                       | Enable or disable Milvus Query Node component | `true`                                                  |
 | `queryNode.replicas`                      | Desired number of Milvus Query Node pods | `1`                                                          |
-| `queryNode.groups`                        | Optional deployment groups for rendering multiple Query Node Deployments | `[]` |
+| `queryNode.groups`                        | Optional deployment groups. When non-empty, these take precedence over `replicaResourceGroups` for Query Node Deployment and HPA rendering. | `[]` |
 | `queryNode.resources`                     | Resource requests/limits for the Milvus Query Node pods | `{}`                                          |
 | `queryNode.nodeSelector`                  | Node labels for Milvus Query Node pods assignment | `{}`                                                |
 | `queryNode.affinity`                      | Affinity settings for Milvus Query Node pods assignment | `{}`                                          |
@@ -546,7 +547,7 @@ The following table lists the configurable parameters of the Milvus Streaming No
 |-------------------------------------------|---------------------------------------------------------|---------------|
 | `streamingNode.enabled`                   | Enable or disable Streaming Node component             | `true`        |
 | `streamingNode.replicas`                  | Desired number of Streaming Node pods                  | `1`           |
-| `streamingNode.groups`                    | Optional deployment groups for rendering multiple Streaming Node Deployments | `[]` |
+| `streamingNode.groups`                    | Optional deployment groups. When non-empty, these take precedence over `replicaResourceGroups` for Streaming Node Deployment rendering. | `[]` |
 | `streamingNode.resources`                 | Resource requests/limits for the Milvus Streaming Node pods | `{}`      |
 | `streamingNode.nodeSelector`              | Node labels for Milvus Streaming Node pods assignment  | `{}`          |
 | `streamingNode.affinity`                  | Affinity settings for Milvus Streaming Node pods assignment | `{}`      |
