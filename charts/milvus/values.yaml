@@ -633,7 +633,7 @@ attu:
     #  - secretName: chart-attu-tls
     #    hosts:
     #      - milvus-attu.local
-
+  
   route:
     enabled: false
     host: ""
@@ -779,7 +779,7 @@ etcd:
 
 # default values for pulsar v3
 pulsarv3:
-  name: "pulsarv3"  # note: nameOveride should be kept the same as the name field
+  name: "pulsarv3" # note: nameOveride should be kept the same as the name field
   nameOverride: "pulsarv3"
   enabled: true
   persistence: true
@@ -1305,7 +1305,7 @@ kafka:
   zookeeper:
     enabled: true
     replicaCount: 3
-    image:
+    image: 
       repository: bitnamilegacy/zookeeper
       tag: 3.7.0
 
@@ -1345,7 +1345,7 @@ woodpecker:
     port: 9000
     accessKey: ""  # If empty, will use minio.auth.rootUser or default
     secretKey: ""  # If empty, will use minio.auth.rootPassword or default
-    bucketName: ""  # If empty, will use minio.bucketName or default
+    bucketName: "" # If empty, will use minio.bucketName or default
 
   profiling:
     enabled: false

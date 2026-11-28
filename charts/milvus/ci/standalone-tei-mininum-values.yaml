@@ -10,10 +10,10 @@ tei:
     limits:
       cpu: "8"
       memory: "16Gi"
-volumes:
+volumes: 
 - name: custom
   emptyDir: {}
-volumeMounts:
+volumeMounts: 
 - name: custom
   mountPath: /custom
 etcd:

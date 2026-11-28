@@ -1,10 +1,10 @@
 ## Enable or disable Milvus Cluster mode
 cluster:
   enabled: true
-volumes:
+volumes: 
 - name: custom
   emptyDir: {}
-volumeMounts:
+volumeMounts: 
 - name: custom
   mountPath: /custom
 etcd:
