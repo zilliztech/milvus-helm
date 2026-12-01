@@ -29,9 +29,9 @@ jobs:
           helm repo add bitnami https://charts.bitnami.com/bitnami
           helm repo add milvus https://zilliztech.github.io/milvus-helm
           helm repo add bitnami-full-index https://raw.githubusercontent.com/bitnami/charts/archive-full-index/bitnami
-      - uses: actions/setup-python@v2
+      - uses: actions/setup-python@v6
         with:
-          python-version: 3.8
+          python-version: '3.12'
 
       - name: Set up chart-testing
         uses: helm/chart-testing-action@v2.1.0
