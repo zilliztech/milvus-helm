@@ -373,3 +373,86 @@ true
 false
 {{- end -}}
 {{- end -}}
+
+{{/* Validate group names before rendering Deployments or HPAs. */}}
+{{- define "milvus.validateDeploymentGroups" -}}
+{{- $seen := dict -}}
+{{- range $index, $group := .groups -}}
+  {{- if not (kindIs "map" $group) -}}
+    {{- fail (printf "%s[%d] must be a mapping with a name" $.path $index) -}}
+  {{- end -}}
+  {{- $name := get $group "name" -}}
+  {{- if or (not (kindIs "string" $name)) (gt (len $name) 63) (not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" $name)) -}}
+    {{- fail (printf "%s[%d].name must be a DNS label with at most 63 characters" $.path $index) -}}
+  {{- end -}}
+  {{- if hasKey $seen $name -}}
+    {{- fail (printf "%s has duplicate group name %q" $.path $name) -}}
+  {{- end -}}
+  {{- $_ := set $seen $name true -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Custom labels may repeat a selector label only with the same value. */}}
+{{- define "milvus.validateSelectorLabels" -}}
+{{- range $labels := .sources -}}
+  {{- with $labels -}}
+    {{- range $key, $value := $.selector -}}
+      {{- if and (hasKey $labels $key) (not (deepEqual (get $labels $key) $value)) -}}
+        {{- fail (printf "custom label %q conflicts with Deployment selector value %q" $key $value) -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Empty group values explicitly clear inherited scheduling settings. */}}
+{{- define "milvus.deploymentScheduling" -}}
+{{- $scheduling := dict -}}
+{{- range $field := list "nodeSelector" "affinity" "tolerations" "topologySpreadConstraints" -}}
+  {{- $value := default (get $.global $field) (get $.component $field) -}}
+  {{- if hasKey $.group $field -}}
+    {{- $value = get $.group $field -}}
+  {{- end -}}
+  {{- with $value -}}
+    {{- $_ := set $scheduling $field . -}}
+  {{- end -}}
+{{- end -}}
+{{- with $scheduling -}}
+{{ toYaml . }}
+{{- end -}}
+{{- end -}}
+
+{{/* Keep inherited env order and replace an entire entry when its name matches. */}}
+{{- define "milvus.deploymentEnv" -}}
+{{- $env := concat .builtIn (default (list) .component) (default (list) .group.extraEnv) -}}
+{{- if .group -}}
+  {{- $names := list -}}
+  {{- $entries := dict -}}
+  {{- range $env -}}
+    {{- $names = append $names .name -}}
+    {{- $_ := set $entries .name . -}}
+  {{- end -}}
+  {{- $env = list -}}
+  {{- range uniq $names -}}
+    {{- $env = append $env (get $entries .) -}}
+  {{- end -}}
+{{- end -}}
+{{- with $env -}}
+  {{- toYaml . | nindent 8 -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Preserve inherited pod annotation precedence and protect the grouped config checksum. */}}
+{{- define "milvus.deploymentPodAnnotations" -}}
+{{- $ctx := .context -}}
+{{- $annotations := dict -}}
+{{- if .profiling -}}
+  {{- $annotations = dict "pyroscope.io/scrape" "true" "pyroscope.io/application-name" .name "pyroscope.io/port" "9091" -}}
+{{- end -}}
+{{- $checksum := dict "checksum/config" (include (print $ctx.Template.BasePath "/configmap.yaml") $ctx | sha256sum) -}}
+{{- $annotations = mergeOverwrite $annotations (default (dict) .component) $checksum (default (dict) $ctx.Values.annotations) -}}
+{{- if $ctx.group -}}
+  {{- $annotations = mergeOverwrite $annotations (default (dict) $ctx.group.annotations) $checksum -}}
+{{- end -}}
+{{ toYaml $annotations }}
+{{- end -}}

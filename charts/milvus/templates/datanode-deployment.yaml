@@ -1,20 +1,32 @@
-{{- if and .Values.dataNode.enabled .Values.cluster.enabled }}
+{{/* Datanode deployment template. Accepts merged context with optional .group. */}}
+{{- define "milvus.datanode.deployment" -}}
+{{- $groupName := .group.name | default "" -}}
+{{- $selector := include "milvus.matchLabels" . | fromYaml -}}
+{{- $_ := set $selector "component" "datanode" -}}
+{{- if $groupName -}}
+{{- $_ := set $selector "milvus.io/deployment-group" $groupName -}}
+{{- include "milvus.validateSelectorLabels" (dict "selector" $selector "sources" (list .group.labels .Values.labels)) -}}
+{{- end -}}
+{{- $labels := mergeOverwrite (dict) (default (dict) .group.labels) (default (dict) .Values.labels) -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ template "milvus.datanode.fullname" . }}
+  name: {{ template "milvus.datanode.fullname" . }}{{- if $groupName }}-{{ $groupName }}{{- end }}
   namespace: {{ .Release.Namespace }}
   labels:
-{{ include "milvus.labels" . | indent 4 }}
-    component: "datanode"
-
-{{ include "milvus.ud.labels" . | indent 4 }}
+{{ mergeOverwrite (include "milvus.labels" . | fromYaml) $selector $labels | toYaml | indent 4 }}
   annotations:
-{{ include "milvus.ud.annotations" . | indent 4 }}
+{{- with mergeOverwrite (dict) (default (dict) .Values.annotations) (default (dict) .group.annotations) }}
+{{ toYaml . | indent 4 }}
+{{- end }}
 
 spec:
-  {{- if ge (int .Values.dataNode.replicas) 0 }}
-  replicas: {{ .Values.dataNode.replicas }}
+  {{- $replicas := .Values.dataNode.replicas -}}
+  {{- if and .group (hasKey .group "replicas") -}}
+  {{- $replicas = .group.replicas -}}
+  {{- end }}
+  {{- if ge (int $replicas) 0 }}
+  replicas: {{ $replicas }}
   {{- end }}
   {{- with .Values.dataNode.strategy }}
   strategy:
@@ -22,25 +34,13 @@ spec:
   {{- end }}
   selector:
     matchLabels:
-{{ include "milvus.matchLabels" . | indent 6 }}
-      component: "datanode"
+{{ toYaml $selector | indent 6 }}
   template:
     metadata:
       labels:
-{{ include "milvus.matchLabels" . | indent 8 }}
-        component: "datanode"
-{{ include "milvus.ud.labels" . | indent 8 }}
+{{ mergeOverwrite (deepCopy $selector) $labels | toYaml | indent 8 }}
       annotations:
-      {{- if .Values.dataNode.profiling.enabled }}
-        pyroscope.io/scrape: "true"
-        pyroscope.io/application-name: {{ template "milvus.datanode.fullname" . }}
-        pyroscope.io/port: "9091"
-      {{- end }}
-      {{- if .Values.dataNode.annotations }}
-        {{- toYaml .Values.dataNode.annotations | nindent 8 }}
-      {{- end }}
-        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
-{{ include "milvus.ud.annotations" . | indent 8 }}
+{{ include "milvus.deploymentPodAnnotations" (dict "context" . "component" .Values.dataNode.annotations "profiling" .Values.dataNode.profiling.enabled "name" (include "milvus.datanode.fullname" .)) | indent 8 }}
     spec:
       serviceAccountName: {{ include "milvus.serviceAccount" . }}
       {{- if .Values.image.all.pullSecrets }}
@@ -88,13 +88,11 @@ spec:
         args: [ "milvus", "run", "datanode" ]
         {{- end }}
         env:
+        {{- $builtInEnv := list }}
         {{- if .Values.dataNode.heaptrack.enabled }}
-        - name: LD_LIBRARY_PATH
-          value: /milvus/tools/heaptrack/lib:/milvus/lib:/usr/lib
+          {{- $builtInEnv = append $builtInEnv (dict "name" "LD_LIBRARY_PATH" "value" "/milvus/tools/heaptrack/lib:/milvus/lib:/usr/lib") }}
         {{- end }}
-        {{- if .Values.dataNode.extraEnv }}
-          {{- toYaml .Values.dataNode.extraEnv | nindent 8 }}
-        {{- end }}
+        {{- include "milvus.deploymentEnv" (dict "builtIn" $builtInEnv "component" .Values.dataNode.extraEnv "group" .group) }}
         ports:
           - name: datanode
             containerPort: 21124
@@ -152,38 +150,7 @@ spec:
           {{- toYaml .Values.volumeMounts | nindent 8 }}
         {{- end}}
 
-    {{- if and (.Values.nodeSelector) (not .Values.dataNode.nodeSelector) }}
-      nodeSelector:
-{{ toYaml .Values.nodeSelector | indent 8 }}
-    {{- end }}
-    {{- if .Values.dataNode.nodeSelector }}
-      nodeSelector:
-{{ toYaml .Values.dataNode.nodeSelector | indent 8 }}
-    {{- end }}
-    {{- if and (.Values.affinity) (not .Values.dataNode.affinity) }}
-      affinity:
-{{ toYaml .Values.affinity | indent 8 }}
-    {{- end }}
-    {{- if .Values.dataNode.affinity }}
-      affinity:
-{{ toYaml .Values.dataNode.affinity | indent 8 }}
-    {{- end }}
-    {{- if and (.Values.tolerations) (not .Values.dataNode.tolerations) }}
-      tolerations:
-{{ toYaml .Values.tolerations | indent 8 }}
-    {{- end }}
-    {{- if .Values.dataNode.tolerations }}
-      tolerations:
-{{ toYaml .Values.dataNode.tolerations | indent 8 }}
-    {{- end }}
-    {{- if and (.Values.topologySpreadConstraints) (not .Values.dataNode.topologySpreadConstraints) }}
-      topologySpreadConstraints:
-{{ toYaml .Values.topologySpreadConstraints | indent 8 }}
-    {{- end }}
-    {{- if .Values.dataNode.topologySpreadConstraints }}
-      topologySpreadConstraints:
-{{ toYaml .Values.dataNode.topologySpreadConstraints | indent 8 }}
-    {{- end }}
+{{ include "milvus.deploymentScheduling" (dict "group" .group "component" .Values.dataNode "global" .Values) | indent 6 }}
     {{- if and (.Values.securityContext) (not .Values.dataNode.securityContext) }}
       securityContext:
 {{ toYaml .Values.securityContext | indent 8 }}
@@ -210,4 +177,16 @@ spec:
       {{- if .Values.volumes }}
         {{- toYaml .Values.volumes | nindent 6 }}
       {{- end}}
+{{- end -}}
+
+{{- if and .Values.dataNode.enabled .Values.cluster.enabled }}
+{{- if .Values.dataNode.groups }}
+{{- include "milvus.validateDeploymentGroups" (dict "groups" .Values.dataNode.groups "path" "dataNode.groups") }}
+{{- range $group := .Values.dataNode.groups }}
+---
+{{ include "milvus.datanode.deployment" (merge (dict "group" $group) $) }}
+{{- end }}
+{{- else }}
+{{ include "milvus.datanode.deployment" (merge (dict "group" (dict)) .) }}
+{{- end }}
 {{- end }}
