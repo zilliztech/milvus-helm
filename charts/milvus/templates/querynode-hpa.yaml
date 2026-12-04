@@ -39,7 +39,7 @@ spec:
         averageUtilization: {{ .Values.queryNode.hpa.memoryUtilization | default 40 }}
 {{- end -}}
 
-{{- if and .Values.queryNode.enabled .Values.queryNode.hpa.enabled }}
+{{- if and .Values.queryNode.enabled .Values.queryNode.hpa.enabled .Values.cluster.enabled }}
 {{- if .Values.queryNode.groups }}
 {{- include "milvus.validateDeploymentGroups" (dict "groups" .Values.queryNode.groups "path" "queryNode.groups") }}
 {{- range $group := .Values.queryNode.groups }}

@@ -99,7 +99,9 @@ topologySpreadConstraints: []
 
 `name` is required and must be unique within the component. Use up to 63 lowercase letters, digits, and hyphens, starting and ending with a letter or digit. Group labels are added to the Deployment and pod template. Scheduling fields in a group override the component-level scheduling fields for that group. Omit a scheduling field to inherit the component or global setting. Set `nodeSelector: {}`, `affinity: {}`, `tolerations: []`, or `topologySpreadConstraints: []` to clear the inherited setting.
 
-For `proxy`, `dataNode`, and `queryNode`, enabling HPA renders one HPA per group. Each HPA targets the Deployment for that group.
+A group's annotations override inherited annotations on its Deployment and pods. The chart supplies the pod's `checksum/config` annotation for config rollouts. In `extraEnv`, a group entry replaces the entire inherited entry with the same name, including its `value` or `valueFrom`. Replacements keep their inherited positions in the list. Variables defined only by the group follow the inherited entries in the order listed.
+
+For `proxy`, `dataNode`, and `queryNode`, enabling HPA in cluster mode renders one HPA per group. Each HPA targets the Deployment for that group.
 
 ## Split Components by AZ
 
@@ -202,12 +204,12 @@ The procedures below use these Milvus configuration keys:
 | Key | Meaning |
 | --- | --- |
 | `queryCoord.clusterLevelLoadReplicaNumber` | Global query replica count. For example, `2` means Milvus should keep two query replicas by default at the cluster level. |
-| `queryCoord.clusterLevelLoadResourceGroups` | Comma-separated target Milvus resource groups for cluster-level load placement. The number of resource groups should be at least the configured replica count. |
+| `queryCoord.clusterLevelLoadResourceGroups` | Comma-separated target Milvus resource groups for cluster-level load placement. Provide one resource group to host all replicas, or one entry per replica. Repeat a group name to place multiple replicas in it. |
 | `queryCoord.clusterLevelLoadForceOverrideUserReplicaMode` | When `true`, Milvus uses the global replica count and resource-group list as the cluster-level serving policy. Use this when the operator wants the global policy to be enforced consistently. |
 | `streaming.primaryResourceGroup` | Target resource group for WAL primary placement. When set, WAL operations use StreamingNodes in that resource group. |
 | `streaming.strictResourceGroupIsolation.enabled` | When `true`, StreamingNode assignment follows resource-group isolation strictly. If a replica resource group has no matching StreamingNode resource group, that replica will not receive a streaming query node assignment. |
 
-You can update these configs through the Milvus configuration management API. The management API is served from the MixCoord management port, usually `<mixcoord-host>:9091`. Use direct `etcdctl` writes only when the management endpoint is unavailable or your operation runbook already manages Milvus dynamic config through etcd.
+You can update these configs through the Milvus configuration management API. The management API is served from the MixCoord management port, usually `<mixcoord-host>:9091`.
 
 ```bash
 curl -X POST http://<mixcoord-host>:9091/management/config/alter \
@@ -227,21 +229,6 @@ To inspect the current values:
 
 ```bash
 curl 'http://<mixcoord-host>:9091/management/config/get?keys=queryCoord.clusterLevelLoadReplicaNumber,queryCoord.clusterLevelLoadResourceGroups,streaming.primaryResourceGroup'
-```
-
-Equivalent etcd writes:
-
-```bash
-ETCDCTL_API=3 etcdctl --endpoints=http://<etcd-endpoint>:2379 put \
-  by-dev/config/queryCoord.clusterLevelLoadReplicaNumber 2
-ETCDCTL_API=3 etcdctl --endpoints=http://<etcd-endpoint>:2379 put \
-  by-dev/config/queryCoord.clusterLevelLoadResourceGroups rg-a,rg-b
-ETCDCTL_API=3 etcdctl --endpoints=http://<etcd-endpoint>:2379 put \
-  by-dev/config/queryCoord.clusterLevelLoadForceOverrideUserReplicaMode true
-ETCDCTL_API=3 etcdctl --endpoints=http://<etcd-endpoint>:2379 put \
-  by-dev/config/streaming.primaryResourceGroup rg-a
-ETCDCTL_API=3 etcdctl --endpoints=http://<etcd-endpoint>:2379 put \
-  by-dev/config/streaming.strictResourceGroupIsolation.enabled true
 ```
 
 ### Step 1: Create AZ-Isolated Capacity

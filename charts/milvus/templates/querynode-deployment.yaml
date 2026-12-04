@@ -5,6 +5,10 @@
 {{- if and (not $nameSuffix) .rg -}}
 {{- $nameSuffix = .rg -}}
 {{- end }}
+{{- $deploymentName := include "milvus.querynode.fullname" . -}}
+{{- if $nameSuffix -}}
+{{- $deploymentName = printf "%s-%v" $deploymentName $nameSuffix -}}
+{{- end -}}
 {{- $selector := include "milvus.matchLabels" . | fromYaml -}}
 {{- $_ := set $selector "component" "querynode" -}}
 {{- if $groupName -}}
@@ -18,13 +22,12 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ template "milvus.querynode.fullname" . }}{{- if $nameSuffix }}-{{ $nameSuffix }}{{- end }}
+  name: {{ $deploymentName }}
   namespace: {{ .Release.Namespace }}
   labels:
 {{ mergeOverwrite (include "milvus.labels" . | fromYaml) $selector $labels | toYaml | indent 4 }}
   annotations:
-{{ include "milvus.ud.annotations" . | indent 4 }}
-{{- with .group.annotations }}
+{{- with mergeOverwrite (dict) (default (dict) .Values.annotations) (default (dict) .group.annotations) }}
 {{ toYaml . | indent 4 }}
 {{- end }}
 
@@ -48,19 +51,7 @@ spec:
       labels:
 {{ mergeOverwrite (deepCopy $selector) $labels | toYaml | indent 8 }}
       annotations:
-      {{- if .Values.queryNode.profiling.enabled }}
-        pyroscope.io/scrape: "true"
-        pyroscope.io/application-name: {{ template "milvus.querynode.fullname" . }}{{- if $nameSuffix }}-{{ $nameSuffix }}{{- end }}
-        pyroscope.io/port: "9091"
-      {{- end }}
-      {{- if .Values.queryNode.annotations }}
-        {{- toYaml .Values.queryNode.annotations | nindent 8 }}
-      {{- end }}
-      {{- with .group.annotations }}
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
-        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
-{{ include "milvus.ud.annotations" . | indent 8 }}
+{{ include "milvus.deploymentPodAnnotations" (dict "context" . "component" .Values.queryNode.annotations "profiling" .Values.queryNode.profiling.enabled "name" $deploymentName) | indent 8 }}
     spec:
       serviceAccountName: {{ include "milvus.serviceAccount" . }}
       {{- if .Values.queryNode.runtimeClassName }}
@@ -111,27 +102,18 @@ spec:
         args: [ "milvus", "run", "querynode" ]
         {{- end }}
         env:
+        {{- $builtInEnv := list }}
         {{- if .Values.queryNode.heaptrack.enabled }}
-        - name: LD_LIBRARY_PATH
-          value: /milvus/tools/heaptrack/lib:/milvus/lib:/usr/lib
+          {{- $builtInEnv = append $builtInEnv (dict "name" "LD_LIBRARY_PATH" "value" "/milvus/tools/heaptrack/lib:/milvus/lib:/usr/lib") }}
         {{- end }}
         {{- if .Values.queryNode.disk.size.enabled }}
-        - name: LOCAL_STORAGE_SIZE
-          valueFrom:
-            resourceFieldRef:
-              divisor: 1Gi
-              resource: limits.ephemeral-storage
+          {{- $storage := dict "resourceFieldRef" (dict "divisor" "1Gi" "resource" "limits.ephemeral-storage") }}
+          {{- $builtInEnv = append $builtInEnv (dict "name" "LOCAL_STORAGE_SIZE" "valueFrom" $storage) }}
         {{- end }}
         {{- if .rg }}
-        - name: MILVUS_SERVER_LABEL_RESOURCE_GROUP
-          value: {{ .rg | quote }}
+          {{- $builtInEnv = append $builtInEnv (dict "name" "MILVUS_SERVER_LABEL_RESOURCE_GROUP" "value" (toString .rg)) }}
         {{- end }}
-        {{- if .Values.queryNode.extraEnv }}
-          {{- toYaml .Values.queryNode.extraEnv | nindent 8 }}
-        {{- end }}
-        {{- if .group.extraEnv }}
-          {{- toYaml .group.extraEnv | nindent 8 }}
-        {{- end }}
+        {{- include "milvus.deploymentEnv" (dict "builtIn" $builtInEnv "component" .Values.queryNode.extraEnv "group" .group) }}
         ports:
           - name: querynode
             containerPort: 21123

@@ -421,3 +421,38 @@ false
 {{ toYaml . }}
 {{- end -}}
 {{- end -}}
+
+{{/* Keep inherited env order and replace an entire entry when its name matches. */}}
+{{- define "milvus.deploymentEnv" -}}
+{{- $env := concat .builtIn (default (list) .component) (default (list) .group.extraEnv) -}}
+{{- if .group -}}
+  {{- $names := list -}}
+  {{- $entries := dict -}}
+  {{- range $env -}}
+    {{- $names = append $names .name -}}
+    {{- $_ := set $entries .name . -}}
+  {{- end -}}
+  {{- $env = list -}}
+  {{- range uniq $names -}}
+    {{- $env = append $env (get $entries .) -}}
+  {{- end -}}
+{{- end -}}
+{{- with $env -}}
+  {{- toYaml . | nindent 8 -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Preserve inherited pod annotation precedence and protect the grouped config checksum. */}}
+{{- define "milvus.deploymentPodAnnotations" -}}
+{{- $ctx := .context -}}
+{{- $annotations := dict -}}
+{{- if .profiling -}}
+  {{- $annotations = dict "pyroscope.io/scrape" "true" "pyroscope.io/application-name" .name "pyroscope.io/port" "9091" -}}
+{{- end -}}
+{{- $checksum := dict "checksum/config" (include (print $ctx.Template.BasePath "/configmap.yaml") $ctx | sha256sum) -}}
+{{- $annotations = mergeOverwrite $annotations (default (dict) .component) $checksum (default (dict) $ctx.Values.annotations) -}}
+{{- if $ctx.group -}}
+  {{- $annotations = mergeOverwrite $annotations (default (dict) $ctx.group.annotations) $checksum -}}
+{{- end -}}
+{{ toYaml $annotations }}
+{{- end -}}
