@@ -1,8 +1,5 @@
 {{- define "milvus.querynode.hpa" -}}
-{{- $groupName := "" -}}
-{{- if .group }}
-{{- $groupName = required "queryNode.groups[].name is required" .group.name -}}
-{{- end }}
+{{- $groupName := .group.name | default "" -}}
 {{- $nameSuffix := $groupName -}}
 {{- if and (not $nameSuffix) .rg -}}
 {{- $nameSuffix = .rg -}}
@@ -44,6 +41,7 @@ spec:
 
 {{- if and .Values.queryNode.enabled .Values.queryNode.hpa.enabled }}
 {{- if .Values.queryNode.groups }}
+{{- include "milvus.validateDeploymentGroups" (dict "groups" .Values.queryNode.groups "path" "queryNode.groups") }}
 {{- range $group := .Values.queryNode.groups }}
 ---
 {{ include "milvus.querynode.hpa" (merge (dict "group" $group "rg" "") $) }}

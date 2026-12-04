@@ -79,7 +79,7 @@ The following components support multiple deployment groups:
 
 `mixCoordinator` always renders a single Deployment. Use `mixCoordinator.labels`, `mixCoordinator.annotations`, and the normal scheduling fields to customize that Deployment.
 
-When groups are configured, each group renders one Deployment named with the group suffix, for example `my-release-milvus-proxy-az1`. Each group also gets the reserved selector label `milvus.io/deployment-group: <group-name>` so Deployment selectors do not overlap. Component Services keep selecting all pods for the component.
+When groups are configured, each group renders one Deployment named with the group suffix, for example `my-release-milvus-proxy-az1`. Each group also gets the reserved selector label `milvus.io/deployment-group: <group-name>` so Deployment selectors do not overlap. Global and group labels must preserve all Deployment selector values. Component Services keep selecting all pods for the component.
 
 ## Group Fields
 
@@ -97,7 +97,7 @@ tolerations: []
 topologySpreadConstraints: []
 ```
 
-`name` should be unique within the component. Group labels are added to the Deployment and pod template. Scheduling fields in a group override the component-level scheduling fields for that group. If a group does not set a scheduling field, the component-level value is used, then the global value is used.
+`name` is required and must be unique within the component. Use up to 63 lowercase letters, digits, and hyphens, starting and ending with a letter or digit. Group labels are added to the Deployment and pod template. Scheduling fields in a group override the component-level scheduling fields for that group. Omit a scheduling field to inherit the component or global setting. Set `nodeSelector: {}`, `affinity: {}`, `tolerations: []`, or `topologySpreadConstraints: []` to clear the inherited setting.
 
 For `proxy`, `dataNode`, and `queryNode`, enabling HPA renders one HPA per group. Each HPA targets the Deployment for that group.
 
@@ -321,7 +321,7 @@ What happens: Helm continues to describe available Kubernetes capacity. Milvus r
 
 Use this procedure when global multi-replica serving should move from old resource groups to new resource groups one replica at a time. The example starts with two serving replicas on `old_rg_a` and `old_rg_b`, then moves them to `new_rg_a` and `new_rg_b`.
 
-The rule is:
+Check whether each loaded collection uses the cluster-level replica policy before starting. If a collection has a user-specified replica policy, migrate it separately or explicitly enable `queryCoord.clusterLevelLoadForceOverrideUserReplicaMode` to adopt the cluster-level policy. Adoption can overwrite user-set replica counts and resource groups. Disabling the setting later does not restore the previous policy.
 
 - Expansion phase for one replica: prepare the new node resource with Helm, then increase the Milvus replica config by one, then wait for compliance.
 - Shrink phase for the same replica: decrease the Milvus replica config by one, then wait for compliance, then remove the old node resource with Helm.
@@ -331,7 +331,7 @@ Repeat the expansion and shrink sequence for each replica pair.
 ### Step 1: Confirm the Current State
 
 ```bash
-curl 'http://<mixcoord-host>:9091/management/config/get?keys=queryCoord.clusterLevelLoadReplicaNumber,queryCoord.clusterLevelLoadResourceGroups,streaming.primaryResourceGroup'
+curl 'http://<mixcoord-host>:9091/management/config/get?keys=queryCoord.clusterLevelLoadReplicaNumber,queryCoord.clusterLevelLoadResourceGroups,queryCoord.clusterLevelLoadForceOverrideUserReplicaMode,streaming.primaryResourceGroup'
 ```
 
 Expected state:
@@ -403,11 +403,11 @@ What happens: Milvus starts releasing the serving replica on `old_rg_a` and conv
 curl http://<mixcoord-host>:9091/management/replica/loadconfig/compliance
 ```
 
-What happens: Milvus reports `Ready` after the target replica count is back to `2`, replicas are placed on `old_rg_b,new_rg_a`, query visibility is ready, shard leaders are serviceable, `old_rg_a` resources are drained, and the primary RG placement is ready when configured.
+Wait for `Ready` to confirm convergence for collections governed by the cluster-level policy and the configured primary WAL placement. With force override disabled, the compliance check can report `Ready` while a collection with a user-specified policy still has a healthy replica in `old_rg_a`. Before removing capacity, inspect the actual replica placement of every loaded collection across all databases, for example with PyMilvus `Collection.get_replicas()`. Confirm the expected replacement replicas are serving and no replica remains in `old_rg_a`.
 
 ### Step 7: Remove `old_rg_a` Capacity
 
-Remove the old QueryNode and StreamingNode deployment groups for `old_rg_a` from `user.yaml`, then apply the Helm upgrade.
+After confirming the old group is drained in Step 6, remove its QueryNode and StreamingNode deployment groups from `user.yaml` and apply the Helm upgrade.
 
 ```bash
 helm upgrade <release> <chart> -n <namespace> -f user.yaml

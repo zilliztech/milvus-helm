@@ -1,31 +1,27 @@
 {{/* Querynode deployment template. Accepts merged context with optional .rg for resource group. */}}
 {{- define "milvus.querynode.deployment" -}}
-{{- $groupName := "" -}}
-{{- if .group }}
-{{- $groupName = required "queryNode.groups[].name is required" .group.name -}}
-{{- end }}
+{{- $groupName := .group.name | default "" -}}
 {{- $nameSuffix := $groupName -}}
 {{- if and (not $nameSuffix) .rg -}}
 {{- $nameSuffix = .rg -}}
 {{- end }}
+{{- $selector := include "milvus.matchLabels" . | fromYaml -}}
+{{- $_ := set $selector "component" "querynode" -}}
+{{- if $groupName -}}
+{{- $_ := set $selector "milvus.io/deployment-group" $groupName -}}
+{{- include "milvus.validateSelectorLabels" (dict "selector" $selector "sources" (list .group.labels .Values.labels)) -}}
+{{- end -}}
+{{- if .rg -}}
+{{- $_ := set $selector "milvus.io/resource-group" .rg -}}
+{{- end -}}
+{{- $labels := mergeOverwrite (dict) (default (dict) .group.labels) (default (dict) .Values.labels) -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ template "milvus.querynode.fullname" . }}{{- if $nameSuffix }}-{{ $nameSuffix }}{{- end }}
   namespace: {{ .Release.Namespace }}
   labels:
-{{ include "milvus.labels" . | indent 4 }}
-    component: "querynode"
-{{- with .group.labels }}
-{{ toYaml . | indent 4 }}
-{{- end }}
-{{- if $groupName }}
-    milvus.io/deployment-group: {{ $groupName | quote }}
-{{- end }}
-{{- if .rg }}
-    milvus.io/resource-group: {{ .rg | quote }}
-{{- end }}
-{{ include "milvus.ud.labels" . | indent 4 }}
+{{ mergeOverwrite (include "milvus.labels" . | fromYaml) $selector $labels | toYaml | indent 4 }}
   annotations:
 {{ include "milvus.ud.annotations" . | indent 4 }}
 {{- with .group.annotations }}
@@ -46,29 +42,11 @@ spec:
   {{- end }}
   selector:
     matchLabels:
-{{ include "milvus.matchLabels" . | indent 6 }}
-      component: "querynode"
-{{- if $groupName }}
-      milvus.io/deployment-group: {{ $groupName | quote }}
-{{- end }}
-{{- if .rg }}
-      milvus.io/resource-group: {{ .rg | quote }}
-{{- end }}
+{{ toYaml $selector | indent 6 }}
   template:
     metadata:
       labels:
-{{ include "milvus.matchLabels" . | indent 8 }}
-        component: "querynode"
-{{- with .group.labels }}
-{{ toYaml . | indent 8 }}
-{{- end }}
-{{- if $groupName }}
-        milvus.io/deployment-group: {{ $groupName | quote }}
-{{- end }}
-{{- if .rg }}
-        milvus.io/resource-group: {{ .rg | quote }}
-{{- end }}
-{{ include "milvus.ud.labels" . | indent 8 }}
+{{ mergeOverwrite (deepCopy $selector) $labels | toYaml | indent 8 }}
       annotations:
       {{- if .Values.queryNode.profiling.enabled }}
         pyroscope.io/scrape: "true"
@@ -215,55 +193,7 @@ spec:
           {{- toYaml .Values.volumeMounts | nindent 8 }}
         {{- end}}
 
-    {{- $nodeSelector := .Values.queryNode.nodeSelector -}}
-    {{- if and .group .group.nodeSelector -}}
-    {{- $nodeSelector = .group.nodeSelector -}}
-    {{- end }}
-    {{- if and (.Values.nodeSelector) (not $nodeSelector) }}
-      nodeSelector:
-{{ toYaml .Values.nodeSelector | indent 8 }}
-    {{- end }}
-    {{- if $nodeSelector }}
-      nodeSelector:
-{{ toYaml $nodeSelector | indent 8 }}
-    {{- end }}
-    {{- $affinity := .Values.queryNode.affinity -}}
-    {{- if and .group .group.affinity -}}
-    {{- $affinity = .group.affinity -}}
-    {{- end }}
-    {{- if and (.Values.affinity) (not $affinity) }}
-      affinity:
-{{ toYaml .Values.affinity | indent 8 }}
-    {{- end }}
-    {{- if $affinity }}
-      affinity:
-{{ toYaml $affinity | indent 8 }}
-    {{- end }}
-    {{- $tolerations := .Values.queryNode.tolerations -}}
-    {{- if and .group .group.tolerations -}}
-    {{- $tolerations = .group.tolerations -}}
-    {{- end }}
-    {{- if and (.Values.tolerations) (not $tolerations) }}
-      tolerations:
-{{ toYaml .Values.tolerations | indent 8 }}
-    {{- end }}
-    {{- if $tolerations }}
-      tolerations:
-{{ toYaml $tolerations | indent 8 }}
-    {{- end }}
-
-    {{- $topologySpreadConstraints := .Values.queryNode.topologySpreadConstraints -}}
-    {{- if and .group .group.topologySpreadConstraints -}}
-    {{- $topologySpreadConstraints = .group.topologySpreadConstraints -}}
-    {{- end }}
-    {{- if and (.Values.topologySpreadConstraints) (not $topologySpreadConstraints) }}
-      topologySpreadConstraints:
-{{ toYaml .Values.topologySpreadConstraints | indent 8 }}
-    {{- end }}
-    {{- if $topologySpreadConstraints }}
-      topologySpreadConstraints:
-{{ toYaml $topologySpreadConstraints | indent 8 }}
-    {{- end }}
+{{ include "milvus.deploymentScheduling" (dict "group" .group "component" .Values.queryNode "global" .Values) | indent 6 }}
     {{- if and (.Values.securityContext) (not .Values.queryNode.securityContext) }}
       securityContext:
 {{ toYaml .Values.securityContext | indent 8 }}
@@ -299,6 +229,7 @@ spec:
 
 {{- if and .Values.queryNode.enabled .Values.cluster.enabled }}
 {{- if .Values.queryNode.groups }}
+{{- include "milvus.validateDeploymentGroups" (dict "groups" .Values.queryNode.groups "path" "queryNode.groups") }}
 {{- range $group := .Values.queryNode.groups }}
 ---
 {{ include "milvus.querynode.deployment" (merge (dict "group" $group "rg" "") $) }}

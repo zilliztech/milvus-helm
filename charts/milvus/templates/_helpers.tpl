@@ -373,3 +373,51 @@ true
 false
 {{- end -}}
 {{- end -}}
+
+{{/* Validate group names before rendering Deployments or HPAs. */}}
+{{- define "milvus.validateDeploymentGroups" -}}
+{{- $seen := dict -}}
+{{- range $index, $group := .groups -}}
+  {{- if not (kindIs "map" $group) -}}
+    {{- fail (printf "%s[%d] must be a mapping with a name" $.path $index) -}}
+  {{- end -}}
+  {{- $name := get $group "name" -}}
+  {{- if or (not (kindIs "string" $name)) (gt (len $name) 63) (not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" $name)) -}}
+    {{- fail (printf "%s[%d].name must be a DNS label with at most 63 characters" $.path $index) -}}
+  {{- end -}}
+  {{- if hasKey $seen $name -}}
+    {{- fail (printf "%s has duplicate group name %q" $.path $name) -}}
+  {{- end -}}
+  {{- $_ := set $seen $name true -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Custom labels may repeat a selector label only with the same value. */}}
+{{- define "milvus.validateSelectorLabels" -}}
+{{- range $labels := .sources -}}
+  {{- with $labels -}}
+    {{- range $key, $value := $.selector -}}
+      {{- if and (hasKey $labels $key) (not (deepEqual (get $labels $key) $value)) -}}
+        {{- fail (printf "custom label %q conflicts with Deployment selector value %q" $key $value) -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Empty group values explicitly clear inherited scheduling settings. */}}
+{{- define "milvus.deploymentScheduling" -}}
+{{- $scheduling := dict -}}
+{{- range $field := list "nodeSelector" "affinity" "tolerations" "topologySpreadConstraints" -}}
+  {{- $value := default (get $.global $field) (get $.component $field) -}}
+  {{- if hasKey $.group $field -}}
+    {{- $value = get $.group $field -}}
+  {{- end -}}
+  {{- with $value -}}
+    {{- $_ := set $scheduling $field . -}}
+  {{- end -}}
+{{- end -}}
+{{- with $scheduling -}}
+{{ toYaml . }}
+{{- end -}}
+{{- end -}}

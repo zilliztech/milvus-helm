@@ -1,8 +1,5 @@
 {{- define "milvus.datanode.hpa" -}}
-{{- $groupName := "" -}}
-{{- if .group }}
-{{- $groupName = required "dataNode.groups[].name is required" .group.name -}}
-{{- end }}
+{{- $groupName := .group.name | default "" -}}
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
@@ -31,6 +28,7 @@ spec:
 
 {{- if and .Values.dataNode.enabled .Values.dataNode.hpa.enabled }}
 {{- if .Values.dataNode.groups }}
+{{- include "milvus.validateDeploymentGroups" (dict "groups" .Values.dataNode.groups "path" "dataNode.groups") }}
 {{- range $group := .Values.dataNode.groups }}
 ---
 {{ include "milvus.datanode.hpa" (merge (dict "group" $group) $) }}
