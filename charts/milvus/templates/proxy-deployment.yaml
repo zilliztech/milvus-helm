@@ -1,20 +1,32 @@
-{{- if and .Values.proxy.enabled .Values.cluster.enabled }}
+{{/* Proxy deployment template. Accepts merged context with optional .group. */}}
+{{- define "milvus.proxy.deployment" -}}
+{{- $groupName := .group.name | default "" -}}
+{{- $selector := include "milvus.matchLabels" . | fromYaml -}}
+{{- $_ := set $selector "component" "proxy" -}}
+{{- if $groupName -}}
+{{- $_ := set $selector "milvus.io/deployment-group" $groupName -}}
+{{- include "milvus.validateSelectorLabels" (dict "selector" $selector "sources" (list .group.labels .Values.labels)) -}}
+{{- end -}}
+{{- $labels := mergeOverwrite (dict) (default (dict) .group.labels) (default (dict) .Values.labels) -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ template "milvus.proxy.fullname" . }}
+  name: {{ template "milvus.proxy.fullname" . }}{{- if $groupName }}-{{ $groupName }}{{- end }}
   namespace: {{ .Release.Namespace }}
   labels:
-{{ include "milvus.labels" . | indent 4 }}
-    component: "proxy"
-
-{{ include "milvus.ud.labels" . | indent 4 }}
+{{ mergeOverwrite (include "milvus.labels" . | fromYaml) $selector $labels | toYaml | indent 4 }}
   annotations:
-{{ include "milvus.ud.annotations" . | indent 4 }}
+{{- with mergeOverwrite (dict) (default (dict) .Values.annotations) (default (dict) .group.annotations) }}
+{{ toYaml . | indent 4 }}
+{{- end }}
 
 spec:
-  {{- if ge (int .Values.proxy.replicas) 0 }}
-  replicas: {{ .Values.proxy.replicas }}
+  {{- $replicas := .Values.proxy.replicas -}}
+  {{- if and .group (hasKey .group "replicas") -}}
+  {{- $replicas = .group.replicas -}}
+  {{- end }}
+  {{- if ge (int $replicas) 0 }}
+  replicas: {{ $replicas }}
   {{- end }}
   {{- with .Values.proxy.strategy }}
   strategy:
@@ -22,25 +34,13 @@ spec:
   {{- end }}
   selector:
     matchLabels:
-{{ include "milvus.matchLabels" . | indent 6 }}
-      component: "proxy"
+{{ toYaml $selector | indent 6 }}
   template:
     metadata:
       labels:
-{{ include "milvus.matchLabels" . | indent 8 }}
-        component: "proxy"
-{{ include "milvus.ud.labels" . | indent 8 }}
+{{ mergeOverwrite (deepCopy $selector) $labels | toYaml | indent 8 }}
       annotations:
-      {{- if .Values.proxy.profiling.enabled }}
-        pyroscope.io/scrape: "true"
-        pyroscope.io/application-name: {{ template "milvus.proxy.fullname" . }}
-        pyroscope.io/port: "9091"
-      {{- end }}
-      {{- if .Values.proxy.annotations }}
-        {{- toYaml .Values.proxy.annotations | nindent 8 }}
-      {{- end }}
-        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
-{{ include "milvus.ud.annotations" . | indent 8 }}
+{{ include "milvus.deploymentPodAnnotations" (dict "context" . "component" .Values.proxy.annotations "profiling" .Values.proxy.profiling.enabled "name" (include "milvus.proxy.fullname" .)) | indent 8 }}
     spec:
       serviceAccountName: {{ include "milvus.serviceAccount" . }}
       {{- if .Values.image.all.pullSecrets }}
@@ -88,13 +88,11 @@ spec:
         args: [ "milvus", "run", "proxy" ]
         {{- end }}
         env:
+        {{- $builtInEnv := list }}
         {{- if .Values.proxy.heaptrack.enabled }}
-        - name: LD_LIBRARY_PATH
-          value: /milvus/tools/heaptrack/lib:/milvus/lib:/usr/lib
+          {{- $builtInEnv = append $builtInEnv (dict "name" "LD_LIBRARY_PATH" "value" "/milvus/tools/heaptrack/lib:/milvus/lib:/usr/lib") }}
         {{- end }}
-        {{- if .Values.proxy.extraEnv }}
-          {{- toYaml .Values.proxy.extraEnv | nindent 8 }}
-        {{- end }}
+        {{- include "milvus.deploymentEnv" (dict "builtIn" $builtInEnv "component" .Values.proxy.extraEnv "group" .group) }}
         ports:
           - name: milvus
             containerPort: 19530
@@ -155,39 +153,7 @@ spec:
           {{- toYaml .Values.volumeMounts | nindent 8 }}
         {{- end}}
 
-    {{- if and (.Values.nodeSelector) (not .Values.proxy.nodeSelector) }}
-      nodeSelector:
-{{ toYaml .Values.nodeSelector | indent 8 }}
-    {{- end }}
-    {{- if .Values.proxy.nodeSelector }}
-      nodeSelector:
-{{ toYaml .Values.proxy.nodeSelector | indent 8 }}
-    {{- end }}
-    {{- if and (.Values.affinity) (not .Values.proxy.affinity) }}
-      affinity:
-{{ toYaml .Values.affinity | indent 8 }}
-    {{- end }}
-    {{- if .Values.proxy.affinity }}
-      affinity:
-{{ toYaml .Values.proxy.affinity | indent 8 }}
-    {{- end }}
-    {{- if and (.Values.tolerations) (not .Values.proxy.tolerations) }}
-      tolerations:
-{{ toYaml .Values.tolerations | indent 8 }}
-    {{- end }}
-    {{- if .Values.proxy.tolerations }}
-      tolerations:
-{{ toYaml .Values.proxy.tolerations | indent 8 }}
-    {{- end }}
-
-    {{- if and (.Values.topologySpreadConstraints) (not .Values.proxy.topologySpreadConstraints) }}
-      topologySpreadConstraints:
-{{ toYaml .Values.topologySpreadConstraints | indent 8 }}
-    {{- end }}
-    {{- if .Values.proxy.topologySpreadConstraints }}
-      topologySpreadConstraints:
-{{ toYaml .Values.proxy.topologySpreadConstraints | indent 8 }}
-    {{- end }}
+{{ include "milvus.deploymentScheduling" (dict "group" .group "component" .Values.proxy "global" .Values) | indent 6 }}
     {{- if and (.Values.securityContext) (not .Values.proxy.securityContext) }}
       securityContext:
 {{ toYaml .Values.securityContext | indent 8 }}
@@ -218,4 +184,16 @@ spec:
       {{- if .Values.volumes }}
         {{- toYaml .Values.volumes | nindent 6 }}
       {{- end}}
+{{- end -}}
+
+{{- if and .Values.proxy.enabled .Values.cluster.enabled }}
+{{- if .Values.proxy.groups }}
+{{- include "milvus.validateDeploymentGroups" (dict "groups" .Values.proxy.groups "path" "proxy.groups") }}
+{{- range $group := .Values.proxy.groups }}
+---
+{{ include "milvus.proxy.deployment" (merge (dict "group" $group) $) }}
+{{- end }}
+{{- else }}
+{{ include "milvus.proxy.deployment" (merge (dict "group" (dict)) .) }}
+{{- end }}
 {{- end }}

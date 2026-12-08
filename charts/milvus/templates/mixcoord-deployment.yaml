@@ -1,13 +1,16 @@
 {{- if and .Values.mixCoordinator.enabled .Values.cluster.enabled }}
+{{- $selector := include "milvus.matchLabels" . | fromYaml -}}
+{{- $_ := set $selector "component" "mixcoord" -}}
+{{- $customLabels := default (dict) .Values.mixCoordinator.labels -}}
+{{- include "milvus.validateSelectorLabels" (dict "selector" $selector "sources" (list $customLabels)) -}}
+{{- $globalLabels := default (dict) .Values.labels -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ template "milvus.mixcoord.fullname" . }}
   namespace: {{ .Release.Namespace }}
   labels:
-{{ include "milvus.labels" . | indent 4 }}
-    component: "mixcoord"
-{{ include "milvus.ud.labels" . | indent 4 }}
+{{ mergeOverwrite (include "milvus.labels" . | fromYaml) $selector $customLabels $globalLabels | toYaml | indent 4 }}
   annotations:
 {{ include "milvus.ud.annotations" . | indent 4 }}
 
@@ -26,14 +29,13 @@ spec:
   {{- end }}
   selector:
     matchLabels:
-{{ include "milvus.matchLabels" . | indent 6 }}
-      component: "mixcoord"
+{{ toYaml $selector | indent 6 }}
   template:
     metadata:
       labels:
-{{ include "milvus.matchLabels" . | indent 8 }}
-{{ include "milvus.ud.labels" . | indent 8 }}
-        component: "mixcoord"
+{{- $podLabels := mergeOverwrite (deepCopy $selector) $customLabels $globalLabels -}}
+{{- $_ := set $podLabels "component" "mixcoord" }}
+{{ toYaml $podLabels | indent 8 }}
       annotations:
       {{- if .Values.mixCoordinator.profiling.enabled }}
         pyroscope.io/scrape: "true"
