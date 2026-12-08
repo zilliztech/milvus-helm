@@ -638,6 +638,8 @@ You can find more information at:
 
 This version of the chart includes the dependent Etcd chart in the charts/ directory.
 
+The bundled etcd image keeps the root password out of the startup and member-join logs. If your deployment used etcd RBAC with an older image and its logs may contain the root password, rotate the password after upgrading and update the Kubernetes Secret and clients that use it.
+
 You can find more information at:
 * [https://artifacthub.io/packages/helm/bitnami/etcd](https://artifacthub.io/packages/helm/bitnami/etcd)
 
