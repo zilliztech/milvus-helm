@@ -752,7 +752,7 @@ etcd:
     create: false
   image:
     repository: "milvusdb/etcd"
-    tag: "3.5.25-r1"
+    tag: "3.5.25-r2"
     pullPolicy: IfNotPresent
 
   service:
