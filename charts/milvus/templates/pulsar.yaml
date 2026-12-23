@@ -1,0 +1,16 @@
+{{- $s := include "milvus.pulsar.selection" . | fromJson -}}
+{{- if $s.layout -}}
+  {{- $ctx := deepCopy (index .Subcharts $s.layout) -}}
+  {{- if .Release.IsUpgrade }}{{ $_ := set $ctx.Values "initialize" false }}{{ end -}}
+  {{- if eq $s.version "pulsarv4" -}}
+    {{- $image := splitList ":" (include "milvus.pulsar.image4" .) -}}
+    {{- range $role := list "broker" "bookie" "proxy" "autorecovery" "zookeeper" "toolset" "functions" -}}
+      {{- with index $ctx.Values.images $role -}}
+        {{- $_ := set . "repository" (first $image) -}}
+        {{- $_ := set . "tag" (join ":" (rest $image)) -}}
+      {{- end -}}
+    {{- end -}}
+    {{- $_ := set $ctx.Values.pulsar_metadata "image" $ctx.Values.images.broker -}}
+  {{- end -}}
+  {{- include (printf "embedded.%s.render" $s.layout) $ctx -}}
+{{- end -}}

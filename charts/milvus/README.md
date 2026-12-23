@@ -625,13 +625,26 @@ The following table lists the configurable parameters of the Text Embeddings Inf
 
 ### Pulsar Configuration
 
-This version of the chart includes the dependent Pulsar chart in the charts/ directory.
-- `pulsar-v3.3.0` is used for Pulsar v3
-- `pulsar-v2.7.8` is used for Pulsar v2
+New embedded installations default to Apache Pulsar 4.0.15. The broker
+version and Helm dependency version are independent. Pulsar 4 uses the
+existing 3.3.0 chart layout and settings under `pulsarv3`. Pulsar 2 uses
+the 2.7.8 chart layout. Leave the switches unset or select one boolean:
 
-Since milvus chart version 4.2.21, pulsar v3 is supported, but pulsar v2 will be still used by default until the release of Milvus v2.5.0. 
+| Embedded version | Example |
+| --- | --- |
+| 4.0.15 | `--set pulsar.enabled=false,pulsarv3.enabled=false,pulsarv4.enabled=true` |
+| 3.0.7 | `--set pulsar.enabled=false,pulsarv3.enabled=true` |
+| 2.9.5 | `--set pulsar.enabled=true,pulsarv3.enabled=false` |
 
-We recommend creating new instances with pulsar v3 to avoid security vulnerabilities & some bugs in pulsar v2. To use pulsar v3, set `pulsarv3.enabled` to `true` and `pulsar.enabled` to `false`. Set other values for pulsar v3 under `pulsarv3` field.
+External MQ installations skip embedded Pulsar. For existing releases use
+`helm upgrade --reset-then-reuse-values` with the original overrides. Preview
+with `--dry-run=server` so Helm can inspect release-owned resources.
+Changing the major version of an existing cluster is blocked pending migration
+and recovery validation.
+
+Maintainers can regenerate the patched dependencies from the pinned release
+with `python3 scripts/vendor-pulsar.py` at the repository root before
+`helm dependency build charts/milvus`. The installable archives are checked in.
 
 You can find more information at:
 * [https://pulsar.apache.org/charts](https://pulsar.apache.org/charts)
