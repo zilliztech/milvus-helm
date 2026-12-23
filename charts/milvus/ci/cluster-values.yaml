@@ -19,7 +19,6 @@ minio:
 pulsar:
   enabled: false
 pulsarv3:
-  enabled: true
   autorecovery:
     resources:
       requests:

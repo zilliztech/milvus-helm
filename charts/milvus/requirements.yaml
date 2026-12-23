@@ -14,11 +14,11 @@ dependencies:
   - minio
 - name: pulsarv2
   version: 2.7.8
-  repository: file://../../vendor/pulsarv2
+  repository: file://../../vendor/pulsarv2-2.7.8
   alias: pulsar
 - name: pulsar
-  version: 3.3.0
-  repository: file://../../vendor/pulsar
+  version: 4.5.0
+  repository: file://../../vendor/pulsar-4.5.0
   alias: pulsarv3
 - name: kafka
   version: 15.5.1

@@ -1078,6 +1078,9 @@ pulsarv3:
       annotations: {}
       type: ClusterIP
 
+  victoria-metrics-k8s-stack:
+    enabled: false
+    crds: {enabled: false}
   kube-prometheus-stack:
     crds:
       enabled: false

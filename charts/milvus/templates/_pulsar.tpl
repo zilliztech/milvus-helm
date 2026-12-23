@@ -20,6 +20,12 @@
 {{- end -}}
 {{- $other := or $v.externalPulsar.enabled $v.externalKafka.enabled $v.kafka.enabled $v.woodpecker.enabled (and (not $v.cluster.enabled) (has $v.standalone.messageQueue (list "woodpecker" "rocksmq" "natsmq"))) -}}
 {{- $layout := "" -}}
+{{- $live := dict -}}
+{{- $upgrade := default dict $v.pulsarv4.upgrade -}}
+{{- $step := default "hold" $upgrade.step -}}
+{{- if and (hasKey $upgrade "partition") (not (regexMatch "^(0|[1-9][0-9]*)$" (toString $upgrade.partition))) }}{{ fail "partition must be a non-negative integer" }}{{ end -}}
+{{- if and (not (empty $upgrade)) (or (ne $want "pulsarv4") (not .Release.IsUpgrade)) }}{{ fail "Migration options require an upgrade with only pulsarv4.enabled=true" }}{{ end -}}
+{{- if and (ne $step "hold") (or $other $v.customConfigMap) }}{{ fail "Migration requires a chart-managed embedded Pulsar route" }}{{ end -}}
 {{- $version := "" -}}
 {{- if not .Release.IsUpgrade -}}
   {{- if and $other $want }}{{ fail "Cannot install embedded Pulsar with another MQ" }}{{ end -}}
@@ -46,19 +52,32 @@
         {{- end -}}
         {{- $ann := $sts.metadata.annotations -}}
         {{- if or (ne (index $ann "meta.helm.sh/release-name") $.Release.Name) (ne (index $ann "meta.helm.sh/release-namespace") $.Release.Namespace) }}{{ fail (printf "Unexpected owner for %s" $name) }}{{ end -}}
+        {{- if ne $sts.spec.serviceName $name }}{{ fail (printf "Unexpected governing service for %s" $name) }}{{ end -}}
+        {{- if and $sts.spec.selector (ne (index $sts.spec.selector.matchLabels "component") (index $ctx.Values $role).component) }}{{ fail (printf "Unexpected selector for %s" $name) }}{{ end -}}
         {{- $found = add1 $found -}}
         {{- $img := "" -}}
         {{- range $sts.spec.template.spec.containers }}{{ if eq .name $name }}{{ $img = .image }}{{ end }}{{ end -}}
         {{- $imageKey := ternary "bookie" $role (eq $role "bookkeeper") -}}
-        {{- $cfg := index $ctx.Values.images $imageKey -}}
-        {{- $current := $key -}}
-        {{- if eq $img (include "milvus.pulsar.image4" $) -}}
-          {{- $current = "pulsarv4" -}}
-        {{- else if or (ne $img (printf "%s:%s" $cfg.repository $cfg.tag)) (not (hasPrefix (ternary "2." "3." (eq $key "pulsar")) $cfg.tag)) -}}
-          {{- fail (printf "Cannot verify %s image. Supply original image values" $name) -}}
+        {{- $part := dig "rollingUpdate" "partition" 0 (default dict $sts.spec.updateStrategy) | int -}}
+        {{- $n := int $sts.spec.replicas -}}
+        {{- $status := default dict $sts.status -}}
+        {{- $ready := and (eq (int $status.observedGeneration) (int $sts.metadata.generation)) (eq (int $status.readyReplicas) $n) (eq (int $status.replicas) $n) (eq (int $status.updatedReplicas) (int (sub $n $part))) -}}
+        {{- if and (eq $step "prepare") (ne $role "zookeeper") -}}
+          {{- $digest := ternary "9bcbad78a65a09b3fe5d3acd158574ad0eda4531cc8c49db16760a2ed1364070" "9c9947de139d4dd6c39fab55fac441ba431fc9d742eadc7833d5dcd6d1291720" (eq $upgrade.hop "3.0.7") -}}
+          {{- range $i := until $n -}}
+            {{- $podName := printf "%s-%d" $name $i -}}
+            {{- $pod := lookup "v1" "Pod" $.Release.Namespace $podName -}}
+            {{- $verified := false -}}
+            {{- if and $pod $pod.metadata.ownerReferences (eq (first $pod.metadata.ownerReferences).uid $sts.metadata.uid) -}}
+              {{- range $pod.status.containerStatuses -}}
+                {{- if and .ready (eq .name $name) (hasSuffix (printf "sha256:%s" $digest) .imageID) }}{{ $verified = true }}{{ end -}}
+              {{- end -}}
+            {{- end -}}
+            {{- if not $verified }}{{ fail (printf "Verify owner, readiness and source digest for %s before migration" $podName) }}{{ end -}}
+          {{- end -}}
         {{- end -}}
-        {{- if and $version (ne $version $current) }}{{ fail "Mixed Pulsar versions require recovery" }}{{ end -}}
-        {{- $version = $current -}}
+        {{- $_ := set $live $imageKey (dict "image" $img "partition" $part "count" $n "ready" $ready) -}}
+        {{- if eq $role "broker" }}{{ $version = $key }}{{ end -}}
       {{- end -}}
     {{- end -}}
     {{- if $found -}}
@@ -66,12 +85,19 @@
       {{- $layout = $key -}}
     {{- end -}}
   {{- end -}}
-  {{- if and $want (ne $want $version) }}{{ fail "Pulsar version change blocked until the migration path is verified" }}{{ end -}}
-  {{- if and (not $layout) (not $other) }}{{ fail "Cannot confirm existing Pulsar layout. Use --dry-run=server with original values" }}{{ end -}}
+  {{- if $layout -}}
+    {{- include "milvus.pulsar.plan" (dict "live" $live "layout" $layout "values" (index $v $layout) "want" $want "upgrade" $upgrade "step" $step) -}}
+  {{- else if $want }}{{ fail "Cannot install embedded Pulsar during upgrade" }}{{ end -}}
+  {{- $disabled := and (not $want) (or (hasKey $v.pulsarv3 "enabled") (hasKey $v.pulsarv4 "enabled")) -}}
+  {{- if and (not $layout) (not $other) (not $disabled) }}{{ fail "Cannot confirm existing Pulsar layout. Use --dry-run=server with original values" }}{{ end -}}
 {{- end -}}
-{{- dict "layout" $layout "version" $version "route" (ternary "" $layout $other) | toJson -}}
+{{- dict "live" $live "layout" $layout "version" $version "route" (ternary "" $layout $other) | toJson -}}
 {{- end -}}
 
 {{- define "milvus.pulsar.image4" -}}
 apachepulsar/pulsar:4.0.15@sha256:114e7dce01eddd86dd0bbff3f6cabda729be804bbe72952a0aa9458388c6c048
+{{- end -}}
+
+{{- define "milvus.pulsar.image3" -}}
+apachepulsar/pulsar:3.0.7@sha256:9c9947de139d4dd6c39fab55fac441ba431fc9d742eadc7833d5dcd6d1291720
 {{- end -}}

@@ -8,15 +8,15 @@ dependencies:
   repository: https://zilliztech.github.io/milvus-helm
 - name: pulsarv2
   version: 2.7.8
-  repository: file://../../vendor/pulsarv2
+  repository: file://../../vendor/pulsarv2-2.7.8
 - name: pulsar
-  version: 3.3.0
-  repository: file://../../vendor/pulsar
+  version: 4.5.0
+  repository: file://../../vendor/pulsar-4.5.0
 - name: kafka
   version: 15.5.1
   repository: https://raw.githubusercontent.com/bitnami/charts/archive-full-index/bitnami
 - name: tei
   version: 1.6.0
   repository: https://zilliztech.github.io/milvus-helm
-digest: sha256:5e6ea3a3ecb78906981a6599b224ef1d2c2bd0ef11d04bbd84b44a40ba881a18
+digest: sha256:3d12f729fb5c01ee09c3eb221fe6fb0c344d32b969ecd88a40443beea8a0bc43
 generated: '2026-12-23T04:21:12Z'

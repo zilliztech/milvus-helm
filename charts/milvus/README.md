@@ -627,7 +627,7 @@ The following table lists the configurable parameters of the Text Embeddings Inf
 
 New embedded installations default to Apache Pulsar 4.0.15. The broker
 version and Helm dependency version are independent. Pulsar 4 uses the
-existing 3.3.0 chart layout and settings under `pulsarv3`. Pulsar 2 uses
+4.5.0 subchart (Kubernetes 1.25+) with the original v3 layout and settings under `pulsarv3`. Pulsar 2 uses
 the 2.7.8 chart layout. Leave the switches unset or select one boolean:
 
 | Embedded version | Example |
@@ -636,11 +636,60 @@ the 2.7.8 chart layout. Leave the switches unset or select one boolean:
 | 3.0.7 | `--set pulsar.enabled=false,pulsarv3.enabled=true` |
 | 2.9.5 | `--set pulsar.enabled=true,pulsarv3.enabled=false` |
 
-External MQ installations skip embedded Pulsar. For existing releases use
-`helm upgrade --reset-then-reuse-values` with the original overrides. Preview
-with `--dry-run=server` so Helm can inspect release-owned resources.
-Changing the major version of an existing cluster is blocked pending migration
-and recovery validation.
+Ordinary upgrades preserve the detected layout and major version. Keep
+the original release overrides, including custom names, replica counts and
+external MQ settings. The chart reads the release's StatefulSets, Services
+and ConfigMaps. Migration also requires read access to Pods. For an upgrade
+preview, use Helm 3.14+ with `--dry-run=server`. Offline rendering cannot
+identify an existing cluster. A historical external Pulsar release may
+still own an embedded cluster. Keep both the route and those resources.
+
+#### Staged migration of an existing release
+
+Use a maintenance window. Test the procedure on a restored copy first.
+Verify the source image digests, all replicas, BookKeeper ledger health,
+subscription cursors and backlog. Stop writers, record the acknowledged
+IDs and take a consistent backup of ZooKeeper, BookKeeper, etcd and object
+storage. Check that the backup can be restored before starting. Keep
+ZooKeeper on its original image throughout. The 2.9.5 source needs amd64
+nodes. Its BookKeeper volumes must support Kubernetes fsGroup ownership
+changes for the non-root image.
+
+First perform an ordinary upgrade with the original values and confirm
+that the old version is healthy. Set `R`, `NS` and `CHART` to the release,
+namespace and candidate package. Use this command once per step.
+
+```sh
+helm upgrade "$R" "$CHART" -n "$NS" --reset-then-reuse-values \
+  --set pulsar.enabled=false,pulsarv3.enabled=false,pulsarv4.enabled=true \
+  --set-string "pulsarv4.upgrade.hop=$HOP,pulsarv4.upgrade.step=$STEP" \
+  --set "pulsarv4.upgrade.partition=$PARTITION"
+```
+
+For 2.9.5, run the following sequence with `HOP=3.0.7` first. For both
+paths, run it with `HOP=4.0.15` from a healthy 3.0.7 cluster. Retain the
+original release name and storage layout. Do not switch subchart aliases.
+
+| STEP | PARTITION | Check before proceeding |
+| --- | --- | --- |
+| prepare | 0 | AutoRecovery has stopped |
+| bookies | N-1 down to 0 | Each updated bookie is writable and ledgers are healthy |
+| recovery | 0 | AutoRecovery is running and replication has caught up |
+| brokers | N-1 down to 0 | Each broker is ready and serves the expected version |
+| proxies | N-1 down to 0 | Proxies are ready, existing subscriptions work and confirmed rows match |
+
+N is the current replica count of the role being rolled. For three
+bookies, issue three separate upgrades with partitions 2, 1 and 0.
+Check `kubectl rollout status` for the affected StatefulSet and verify
+its Pods, images and revisions after every command. Keep writers paused
+if any check fails. Resolve the failure before retrying the same step.
+If recovery requires the previous storage format, restore all stores from
+the same checkpoint in isolation and reconcile acknowledged writes before
+cutover. Helm rollback cannot restore persistent data.
+
+After the final proxy rollout run `STEP=finish` with partition 0, then
+`STEP=hold` with `HOP=auto` and partition 0. Repeat an ordinary upgrade,
+verify broker routing, search, writes and backlog, then resume clients.
 
 Maintainers can regenerate the patched dependencies from the pinned release
 with `python3 scripts/vendor-pulsar.py` at the repository root before

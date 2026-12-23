@@ -6,3 +6,5 @@
 # Generated from pinned Pulsar archives by scripts/vendor-pulsar.py
 /vendor/pulsar/
 /vendor/pulsarv2/
+/vendor/pulsar-4.5.0/
+/vendor/pulsarv2-2.7.8/
