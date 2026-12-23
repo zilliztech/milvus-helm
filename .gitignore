@@ -2,3 +2,7 @@
 .DS_Store
 *.sw[po]
 
+
+# Generated from pinned Pulsar archives by scripts/vendor-pulsar.py
+/vendor/pulsar/
+/vendor/pulsarv2/

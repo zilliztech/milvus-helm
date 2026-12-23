@@ -1,21 +1,22 @@
+---
 dependencies:
 - name: etcd
-  repository: https://raw.githubusercontent.com/bitnami/charts/archive-full-index/bitnami
   version: 8.12.0
-- name: minio
-  repository: https://zilliztech.github.io/milvus-helm
-  version: 8.0.21
-- name: pulsarv2
-  repository: https://zilliztech.github.io/milvus-helm
-  version: 2.7.8
-- name: pulsar
-  repository: https://pulsar.apache.org/charts
-  version: 3.3.0
-- name: kafka
   repository: https://raw.githubusercontent.com/bitnami/charts/archive-full-index/bitnami
-  version: 15.5.1
-- name: tei
+- name: minio
+  version: 8.0.21
   repository: https://zilliztech.github.io/milvus-helm
+- name: pulsarv2
+  version: 2.7.8
+  repository: file://../../vendor/pulsarv2
+- name: pulsar
+  version: 3.3.0
+  repository: file://../../vendor/pulsar
+- name: kafka
+  version: 15.5.1
+  repository: https://raw.githubusercontent.com/bitnami/charts/archive-full-index/bitnami
+- name: tei
   version: 1.6.0
-digest: sha256:1196696c066e6532df0fb2d1fe9ecf937c6716e2bb2eadebd8995a76d61ae664
-generated: "2026-09-29T06:39:47Z"
+  repository: https://zilliztech.github.io/milvus-helm
+digest: sha256:5e6ea3a3ecb78906981a6599b224ef1d2c2bd0ef11d04bbd84b44a40ba881a18
+generated: '2026-12-23T04:21:12Z'

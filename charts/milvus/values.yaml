@@ -834,7 +834,7 @@ etcd:
 pulsarv3:
   name: "pulsarv3" # note: nameOveride should be kept the same as the name field
   nameOverride: "pulsarv3"
-  enabled: true
+  # enabled: true
   persistence: true
   extra: {}
   monitoring: {}
@@ -1089,7 +1089,7 @@ pulsarv3:
 
 # default values for pulsar v2
 pulsar:
-  enabled: false
+  # enabled: false
   name: pulsar
 
   fullnameOverride: ""
@@ -1553,3 +1553,8 @@ tei:
   tolerations: []
   topologySpreadConstraints: []
   extraEnv: []
+
+# New embedded installations use Pulsar 4 on the pulsarv3 resource layout.
+# Select only one of pulsar.enabled, pulsarv3.enabled and pulsarv4.enabled.
+# Example: --set pulsar.enabled=false,pulsarv3.enabled=false,pulsarv4.enabled=true
+pulsarv4: {}

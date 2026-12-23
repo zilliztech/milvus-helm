@@ -3,7 +3,7 @@ name: milvus
 appVersion: "3.0.8"
 kubeVersion: "^1.10.0-0"
 description: Milvus is an open-source vector database built to power AI applications and vector similarity search.
-version: 5.0.38
+version: 5.0.39
 keywords:
   - milvus
   - elastic
