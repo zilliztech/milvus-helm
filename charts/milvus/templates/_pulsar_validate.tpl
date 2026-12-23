@@ -34,6 +34,8 @@
   {{- $image := "" -}}
   {{- range $sts.spec.template.spec.containers }}{{ if eq .name $name }}{{ $image = .image }}{{ end }}{{ end -}}
   {{- if ne $image $state.image }}{{ fail (printf "Unexpected rendered image for %s" $role) }}{{ end -}}
+  {{- $paused := and (eq $role "autorecovery") (has $.step (list "prepare" "bookies")) -}}
+  {{- if and (not $paused) (lt (int $sts.spec.replicas) 1) }}{{ fail (printf "Expected a positive replica count for %s" $role) }}{{ end -}}
   {{- if and (ne $.step "hold") (ne (int $sts.spec.replicas) (int $state.count)) }}{{ fail (printf "Unexpected replicas for %s" $role) }}{{ end -}}
   {{- if ne (include "milvus.pulsar.storage" $sts) $state.storage }}{{ fail (printf "Cannot change storage layout for %s" $role) }}{{ end -}}
 {{- end -}}

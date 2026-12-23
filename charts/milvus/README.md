@@ -643,6 +643,11 @@ and ConfigMaps. Migration also requires read access to Pods. For an upgrade
 preview, use Helm 3.14+ with `--dry-run=server`. Offline rendering cannot
 identify an existing cluster. A historical external Pulsar release may
 still own an embedded cluster. Keep both the route and those resources.
+When no layout matches a disabled or external route, Helm needs permission
+to list StatefulSets in the release namespace to check for renamed resources.
+Keep positive replica counts for all five roles. Only the migration sequence
+can pause AutoRecovery. Restore a previously scaled-down broker by setting
+its replica count to a positive value in an ordinary upgrade.
 
 #### Staged migration of an existing release
 

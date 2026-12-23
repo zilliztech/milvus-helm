@@ -4,6 +4,9 @@
   {{- $flags := dict -}}
   {{- $v4 := include "milvus.pulsar.image4" . -}}
   {{- if .Release.IsUpgrade -}}
+    {{- range $component := list "broker" "proxy" "bookkeeper" "zookeeper" "autorecovery" -}}
+      {{- if lt (int (index $ctx.Values $component).replicaCount) 1 }}{{ fail (printf "Expected a positive replica count for %s" $component) }}{{ end -}}
+    {{- end -}}
     {{- $_ := set $ctx.Values "initialize" false -}}
     {{- if not $s.live.autorecovery.count -}}
       {{- $annotations := default dict $ctx.Values.autorecovery.annotations -}}

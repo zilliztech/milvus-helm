@@ -23,7 +23,8 @@
     {{- else if and $legacy (eq $major "pulsarv3") (ne $role "zookeeper") -}}
       {{- $expected = $v3 -}}
     {{- else if not (hasPrefix (ternary "2." "3." $legacy) $cfg.tag) }}{{ fail "Invalid source image major" }}{{ end -}}
-    {{- if or (ne $state.image $expected) $state.partition (not $state.count) }}{{ fail (printf "Incomplete migration or unexpected image for %s" $role) }}{{ end -}}
+    {{- $restoreBroker := and (eq $step "hold") (eq $role "broker") -}}
+    {{- if or (ne $state.image $expected) $state.partition (and (not $state.count) (not $restoreBroker)) }}{{ fail (printf "Incomplete migration or unexpected image for %s" $role) }}{{ end -}}
     {{- if and (eq $step "finish") (not $state.ready) }}{{ fail "Wait for rollout before finish" }}{{ end -}}
   {{- end -}}
 {{- else -}}
