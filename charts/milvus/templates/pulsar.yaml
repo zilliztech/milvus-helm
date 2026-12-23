@@ -1,16 +1,37 @@
 {{- $s := include "milvus.pulsar.selection" . | fromJson -}}
 {{- if $s.layout -}}
   {{- $ctx := deepCopy (index .Subcharts $s.layout) -}}
-  {{- if .Release.IsUpgrade }}{{ $_ := set $ctx.Values "initialize" false }}{{ end -}}
-  {{- if eq $s.version "pulsarv4" -}}
-    {{- $image := splitList ":" (include "milvus.pulsar.image4" .) -}}
-    {{- range $role := list "broker" "bookie" "proxy" "autorecovery" "zookeeper" "toolset" "functions" -}}
+  {{- $flags := dict -}}
+  {{- $v4 := include "milvus.pulsar.image4" . -}}
+  {{- if .Release.IsUpgrade -}}
+    {{- $_ := set $ctx.Values "initialize" false -}}
+    {{- $_ := set $ctx.Values.autorecovery "replicaCount" $s.live.autorecovery.count -}}
+  {{- end -}}
+  {{- range $role := list "broker" "bookie" "proxy" "autorecovery" "zookeeper" "toolset" "functions" -}}
+    {{- $state := index $s.live $role -}}
+    {{- $image := "" -}}
+    {{- if $state -}}
+      {{- $image = $state.image -}}
+      {{- $component := index $ctx.Values (ternary "bookkeeper" $role (eq $role "bookie")) -}}
+      {{- if eq $role "bookie" -}}
+        {{- if $state.partition }}{{ $_ := set $component.updateStrategy "rollingUpdate" (dict "partition" $state.partition) }}{{ end -}}
+      {{- else -}}
+        {{- $_ := set $component "migrationPartition" $state.partition -}}
+      {{- end -}}
+    {{- else if eq $s.version "pulsarv4" -}}
+      {{- $image = $v4 -}}
+    {{- end -}}
+    {{- $_ := set $flags $role (eq $image $v4) -}}
+    {{- if or (eq $image $v4) (eq $image (include "milvus.pulsar.image3" $)) -}}
+      {{- $parts := splitList ":" $image -}}
       {{- with index $ctx.Values.images $role -}}
-        {{- $_ := set . "repository" (first $image) -}}
-        {{- $_ := set . "tag" (join ":" (rest $image)) -}}
+        {{- $_ := set . "repository" (first $parts) -}}
+        {{- $_ := set . "tag" (join ":" (rest $parts)) -}}
       {{- end -}}
     {{- end -}}
-    {{- $_ := set $ctx.Values.pulsar_metadata "image" $ctx.Values.images.broker -}}
   {{- end -}}
+  {{- $_ := set $ctx.Values "milvusV4" $flags -}}
+  {{- $_ := set $ctx.Values "milvusLegacyBookieUpgrade" (and (eq $s.layout "pulsar") (not (hasPrefix "2." $ctx.Values.images.bookie.tag))) -}}
+  {{- if $flags.broker }}{{ $_ := set $ctx.Values.pulsar_metadata "image" $ctx.Values.images.broker }}{{ end -}}
   {{- include (printf "embedded.%s.render" $s.layout) $ctx -}}
 {{- end -}}
