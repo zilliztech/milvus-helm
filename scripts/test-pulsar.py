@@ -93,27 +93,45 @@ class PulsarSelection(unittest.TestCase):
                 r'index $.Values.fixture "\1" \2', helper.read_text()))
             for major in (2, 3):
                 self.exercise_hops(chart, major)
+                self.exercise_hops(chart, major, release="demo-pulsarv3")
+                self.exercise_hops(chart, major, custom=True)
 
-    def exercise_hops(self, chart, major):
+    @staticmethod
+    def objects(manifest):
+        # Parse the actual Helm output, including every persistent resource.
+        code = "puts JSON.generate(YAML.load_stream(STDIN.read).compact)"
+        docs = json.loads(subprocess.check_output(
+            ["ruby", "-ryaml", "-rjson", "-e", code], input=manifest, text=True))
+        return {(d["kind"], d["metadata"]["name"]): d for d in docs
+                if d["kind"] != "Job" and not (d["metadata"].get("annotations") or {}).get("helm.sh/hook")}
+
+    def exercise_hops(self, chart, major, release="example", custom=False):
         layout = "pulsar" if major == 2 else "pulsarv3"
-        stem = "example-" + layout + "-"
-        owner = {"meta.helm.sh/release-name": "example",
+        owner = {"meta.helm.sh/release-name": release,
                  "meta.helm.sh/release-namespace": "default"}
         fixture = {kind: {} for kind in ("StatefulSet", "Service", "ConfigMap", "Pod")}
         source = "apachepulsar/pulsar:" + ("2.9.5" if major == 2 else "3.0.7")
-        for role in ("broker", "proxy", "bookie", "recovery", "zookeeper"):
-            name = stem + role
-            replicas = 3 if role == "bookie" else 1
-            for kind in fixture:
-                fixture[kind][name] = {"metadata": {"annotations": owner, "generation": 1, "uid": name}}
-            fixture["StatefulSet"][name].update({
-                "spec": {"replicas": replicas, "serviceName": name, "template": {"spec": {
-                    "containers": [{"name": name, "image": source}]}}},
-                "status": {"observedGeneration": 1, "replicas": replicas,
-                           "readyReplicas": replicas, "updatedReplicas": replicas},
-            })
+        values = {layout: {"broker": {"replicaCount": 1}, "proxy": {"replicaCount": 1},
+                           "zookeeper": {"replicaCount": 1}}}
+        if custom:
+            for key in ("pulsar", "pulsarv3"):
+                values.setdefault(key, {})["fullnameOverride"] = "shared-name"
+        command = ["helm", "template", release, str(chart), "-f", "-"]
+        initial = subprocess.check_output(command + ["--set", layout + ".enabled=true"],
+                                          input=json.dumps(values), text=True)
+        objects = self.objects(initial)
+        for (kind, name), obj in objects.items():
+            if kind not in fixture or obj["metadata"].get("labels", {}).get("app") != layout:
+                continue
+            obj["metadata"].update(annotations=owner, generation=1, uid=name)
+            fixture[kind][name] = obj
+            if kind == "StatefulSet":
+                replicas = obj["spec"]["replicas"]
+                obj["status"] = {"observedGeneration": 1, "replicas": replicas,
+                                 "readyReplicas": replicas, "updatedReplicas": replicas}
+        self.assertEqual(len(fixture["StatefulSet"]), 5)
 
-        def step(action, partition=0, error=None):
+        def step(action, partition=0, error=None, override=None):
             for name, obj in fixture["StatefulSet"].items():
                 image = obj["spec"]["template"]["spec"]["containers"][0]["image"]
                 digest = ("9bcbad78a65a09b3fe5d3acd158574ad0eda4531cc8c49db16760a2ed1364070"
@@ -124,28 +142,32 @@ class PulsarSelection(unittest.TestCase):
                         "status": {"containerStatuses": [
                             {"name": name, "ready": True, "imageID": "sha256:" + digest}]},
                     }
-            result = subprocess.run(
-                ["helm", "template", "example", str(chart), "--is-upgrade", "-f", "-"],
-                input=json.dumps({
-                    "fixture": fixture,
-                    layout: {"broker": {"replicaCount": 1}, "proxy": {"replicaCount": 1},
-                             "zookeeper": {"replicaCount": 1}},
-                    "pulsarv4": {"enabled": True, "upgrade": {
-                        "hop": hop, "step": action, "partition": partition}},
-                }), text=True, capture_output=True)
+            options = [*command, "--is-upgrade"]
+            if override:
+                options += ["--set", layout + "." + override]
+            data = dict(values, fixture=fixture)
+            if action:
+                data["pulsarv4"] = {"enabled": True, "upgrade": {
+                    "hop": hop, "step": action, "partition": partition}}
+            result = subprocess.run(options, input=json.dumps(data), text=True, capture_output=True)
             if error:
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(error, result.stderr)
                 return
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertNotIn("kind: Job", result.stdout)
+            rendered = self.objects(result.stdout)
+            self.assertEqual(set(objects), set(rendered))
             for name, obj in fixture["StatefulSet"].items():
-                doc = next(d for d in result.stdout.split("\n---")
-                           if 'kind: StatefulSet' in d and f'  name: "{name}"\n' in d)
-                image = re.search(r'\n      - name: "' + name + r'"\s+image: "([^"]+)"', doc)[1]
-                count = int(re.search(r'\n  replicas: (\d+)', doc)[1])
-                part = re.search(r'\n      partition: (\d+)', doc)
-                ordinal = int(part[1]) if part else 0
+                spec = rendered["StatefulSet", name]["spec"]
+                image = next(c["image"] for c in spec["template"]["spec"]["containers"]
+                             if c["name"] == name)
+                count = spec["replicas"]
+                ordinal = spec["updateStrategy"].get("rollingUpdate", {}).get("partition", 0)
+                if action in (None, "prepare"):
+                    self.assertEqual(image, obj["spec"]["template"]["spec"]["containers"][0]["image"])
+                    expected = 0 if action and name.endswith("-recovery") else obj["spec"]["replicas"]
+                    self.assertEqual(count, expected)
                 if name.endswith("-zookeeper"):
                     self.assertEqual(image, source)
                 if action == "bookies" and name.endswith("-bookie"):
@@ -153,16 +175,27 @@ class PulsarSelection(unittest.TestCase):
                     self.assertIn(":" + hop + "@sha256:", image)
                 if action == "finish" and not name.endswith("-zookeeper"):
                     self.assertIn(":4.0.15@sha256:", image)
-                obj["spec"]["template"]["spec"]["containers"][0]["image"] = image
-                obj["spec"]["replicas"] = count
-                obj["spec"]["updateStrategy"] = {"rollingUpdate": {"partition": ordinal}}
+                obj["spec"] = spec
                 obj["status"].update(replicas=count, readyReplicas=count,
                                      updatedReplicas=count - ordinal)
 
+        step(None)
+        step(None)
+        step(None, error="Cannot remove", override="components.broker=false")
+        if release != "example" or custom:
+            return
         for hop in (["3.0.7", "4.0.15"] if major == 2 else ["4.0.15"]):
             step("finish", error="Finish requires")
             step("bookies", 2, "autorecovery")
+            for override, message in [
+                    ("images.broker.tag=4.0.15", "Conflicting migration image"),
+                    ("images.proxy.repository=other", "Conflicting migration image"),
+                    ("components.broker=false", "Cannot remove"),
+                    ("broker.replicaCount=2", "Cannot change replicas"),
+                    ("bookkeeper.volumes.journal.size=9Gi", "Cannot change storage")]:
+                step("prepare", error=message, override=override)
             step("prepare")
+            step("bookies", 2, "Cannot change replicas", "autorecovery.replicaCount=2")
             step("bookies", 0, "partition")
             step("bookies", 2)
             step("bookies", 2)

@@ -5,6 +5,11 @@
   {{- $v4 := include "milvus.pulsar.image4" . -}}
   {{- if .Release.IsUpgrade -}}
     {{- $_ := set $ctx.Values "initialize" false -}}
+    {{- if not $s.live.autorecovery.count -}}
+      {{- $annotations := default dict $ctx.Values.autorecovery.annotations -}}
+      {{- $_ := set $annotations "milvus.io/pulsar-recovery-replicas" (toString $s.live.autorecovery.originalCount) -}}
+      {{- $_ := set $ctx.Values.autorecovery "annotations" $annotations -}}
+    {{- end -}}
     {{- $_ := set $ctx.Values.autorecovery "replicaCount" $s.live.autorecovery.count -}}
   {{- end -}}
   {{- range $role := list "broker" "bookie" "proxy" "autorecovery" "zookeeper" "toolset" "functions" -}}
@@ -33,5 +38,9 @@
   {{- $_ := set $ctx.Values "milvusV4" $flags -}}
   {{- $_ := set $ctx.Values "milvusLegacyBookieUpgrade" (and (eq $s.layout "pulsar") (not (hasPrefix "2." $ctx.Values.images.bookie.tag))) -}}
   {{- if $flags.broker }}{{ $_ := set $ctx.Values.pulsar_metadata "image" $ctx.Values.images.broker }}{{ end -}}
-  {{- include (printf "embedded.%s.render" $s.layout) $ctx -}}
+  {{- $manifest := include (printf "embedded.%s.render" $s.layout) $ctx -}}
+  {{- if .Release.IsUpgrade -}}
+    {{- include "milvus.pulsar.validate" (dict "manifest" $manifest "live" $s.live "step" (default "hold" (default dict .Values.pulsarv4.upgrade).step)) -}}
+  {{- end -}}
+  {{- $manifest -}}
 {{- end -}}

@@ -35,7 +35,30 @@
   {{- $version = $want -}}
   {{- $layout = ternary "pulsarv3" $want (eq $want "pulsarv4") -}}
 {{- else -}}
-  {{- range $key := list "pulsar" "pulsarv3" -}}
+  {{- $layouts := list "pulsar" "pulsarv3" -}}
+  {{- $base2 := include "embedded.pulsar.fullname" .Subcharts.pulsar -}}
+  {{- $base3 := include "embedded.pulsarv3.fullname" .Subcharts.pulsarv3 -}}
+  {{- if eq $base2 $base3 -}}
+    {{/* Both aliases can resolve to the release name. ZooKeeper keeps the
+         original major even after the broker has migrated. */}}
+    {{- range $key := $layouts -}}
+      {{- $name := printf "%s-%s" $base2 (index $.Subcharts $key).Values.zookeeper.component -}}
+      {{- $zk := lookup "apps/v1" "StatefulSet" $.Release.Namespace $name -}}
+      {{- if $zk -}}
+        {{- $chart := default "" (default dict $zk.metadata.labels).chart -}}
+        {{- if hasPrefix "pulsarv3-" $chart }}{{ $layouts = list "pulsarv3" -}}
+        {{- else if hasPrefix "pulsar-" $chart }}{{ $layouts = list "pulsar" -}}
+        {{- else -}}
+          {{- range $zk.spec.template.spec.containers -}}
+            {{- if and (eq .name $name) (regexMatch ":[234][.]" .image) -}}
+              {{- $layouts = list (ternary "pulsar" "pulsarv3" (contains ":2." .image)) -}}
+            {{- end -}}
+          {{- end -}}
+        {{- end -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+  {{- range $key := $layouts -}}
     {{- $ctx := index $.Subcharts $key -}}
     {{- $base := include (printf "embedded.%s.fullname" $key) $ctx -}}
     {{- $found := 0 -}}
@@ -60,6 +83,11 @@
         {{- $imageKey := ternary "bookie" $role (eq $role "bookkeeper") -}}
         {{- $part := dig "rollingUpdate" "partition" 0 (default dict $sts.spec.updateStrategy) | int -}}
         {{- $n := int $sts.spec.replicas -}}
+        {{- $originalCount := $n -}}
+        {{- if and (eq $role "autorecovery") (eq $n 0) -}}
+          {{- $annotations := (default dict $sts.spec.template.metadata).annotations | default dict -}}
+          {{- $originalCount = int (index $annotations "milvus.io/pulsar-recovery-replicas") -}}
+        {{- end -}}
         {{- $status := default dict $sts.status -}}
         {{- $ready := and (eq (int $status.observedGeneration) (int $sts.metadata.generation)) (eq (int $status.readyReplicas) $n) (eq (int $status.replicas) $n) (eq (int $status.updatedReplicas) (int (sub $n $part))) -}}
         {{- if and (eq $step "prepare") (ne $role "zookeeper") -}}
@@ -76,7 +104,8 @@
             {{- if not $verified }}{{ fail (printf "Verify owner, readiness and source digest for %s before migration" $podName) }}{{ end -}}
           {{- end -}}
         {{- end -}}
-        {{- $_ := set $live $imageKey (dict "image" $img "partition" $part "count" $n "ready" $ready) -}}
+        {{- $storage := include "milvus.pulsar.storage" $sts -}}
+        {{- $_ := set $live $imageKey (dict "name" $name "originalCount" $originalCount "service" (not (empty $svc)) "storage" $storage "image" $img "partition" $part "count" $n "ready" $ready) -}}
         {{- if eq $role "broker" }}{{ $version = $key }}{{ end -}}
       {{- end -}}
     {{- end -}}
