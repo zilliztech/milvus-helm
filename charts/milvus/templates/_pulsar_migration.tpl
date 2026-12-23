@@ -27,6 +27,13 @@
     {{- if and (eq $step "finish") (not $state.ready) }}{{ fail "Wait for rollout before finish" }}{{ end -}}
   {{- end -}}
 {{- else -}}
+  {{- range $role, $state := $s -}}
+    {{- $cfg := index $.values.images $role -}}
+    {{- $original := ternary "apachepulsar/pulsar:2.9.5" "apachepulsar/pulsar:3.0.7" $legacy -}}
+    {{- if ne (printf "%s:%s" $cfg.repository $cfg.tag) $original }}{{ fail (printf "Conflicting migration image override for %s" $role) }}{{ end -}}
+    {{- $component := index $.values (ternary "bookkeeper" $role (eq $role "bookie")) -}}
+    {{- if or (not $state.originalCount) (ne (int $component.replicaCount) $state.originalCount) }}{{ fail (printf "Cannot change replicas for %s during migration" $role) }}{{ end -}}
+  {{- end -}}
   {{- $to3 := eq $hop "3.0.7" -}}
   {{- if not (or (and $legacy $to3) (eq $hop "4.0.15")) }}{{ fail "Choose 3.0.7 on the 2.x layout or 4.0.15 from 3.0.7" }}{{ end -}}
   {{- $source := ternary "apachepulsar/pulsar:2.9.5" (ternary $v3 "apachepulsar/pulsar:3.0.7" $legacy) $to3 -}}
@@ -57,6 +64,6 @@
       {{- $_ := set $state "partition" $p -}}
     {{- end -}}
   {{- end -}}
-  {{- $_ := set $s.autorecovery "count" (ternary 0 (int .values.autorecovery.replicaCount) (lt $index 2)) -}}
+  {{- $_ := set $s.autorecovery "count" (ternary 0 $s.autorecovery.originalCount (lt $index 2)) -}}
 {{- end -}}
 {{- end -}}
