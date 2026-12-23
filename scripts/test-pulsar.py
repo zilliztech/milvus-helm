@@ -48,10 +48,10 @@ class PulsarSelection(unittest.TestCase):
                 if "outside" in values:
                     self.assertIn("address: outside", result.stdout)
 
-    def test_disabled_upgrade(self):
+    def test_offline_disabled_upgrade(self):
         result = render("--is-upgrade", "--set", "pulsar.enabled=false,pulsarv3.enabled=false")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("apachepulsar/pulsar:", result.stdout)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Cannot confirm", result.stderr)
 
     def test_ambiguous_input(self):
         for args, error in [
@@ -90,11 +90,32 @@ class PulsarSelection(unittest.TestCase):
             helper = chart / "templates/_pulsar.tpl"
             helper.write_text(re.sub(
                 r'lookup "\S+" "(\w+)" \$\.Release.Namespace (\$\w+)',
-                r'index $.Values.fixture "\1" \2', helper.read_text()))
-            for major in (2, 3):
+                r'index $.Values.fixture "\1" \2', helper.read_text().replace(
+                    'lookup "apps/v1" "StatefulSet" $.Release.Namespace ""',
+                    'dict "items" (values $.Values.fixture.StatefulSet)')))
+            self.check_no_embedded(chart)
+            for major in (2, 3, 4):
                 self.exercise_hops(chart, major)
                 self.exercise_hops(chart, major, release="demo-pulsarv3")
                 self.exercise_hops(chart, major, custom=True)
+
+    def check_no_embedded(self, chart):
+        fixture = {kind: {} for kind in ("StatefulSet", "Service", "ConfigMap")}
+        for route in ("pulsar.enabled=false,pulsarv3.enabled=false",
+                      "externalPulsar.enabled=true,externalPulsar.host=outside"):
+            for other in (False, True):
+                if other:
+                    fixture["StatefulSet"]["another-broker"] = {"metadata": {
+                        "labels": {"chart": "pulsarv3-4.5.0", "release": "another"},
+                        "annotations": {"meta.helm.sh/release-name": "another",
+                                        "meta.helm.sh/release-namespace": "default"}}}
+                result = subprocess.run(
+                    ["helm", "template", "example", str(chart), "--is-upgrade",
+                     "--set", route, "-f", "-"], input=json.dumps({"fixture": fixture}),
+                    text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("apachepulsar/pulsar:", result.stdout)
+                fixture["StatefulSet"].clear()
 
     @staticmethod
     def objects(manifest):
@@ -117,7 +138,8 @@ class PulsarSelection(unittest.TestCase):
             for key in ("pulsar", "pulsarv3"):
                 values.setdefault(key, {})["fullnameOverride"] = "shared-name"
         command = ["helm", "template", release, str(chart), "-f", "-"]
-        initial = subprocess.check_output(command + ["--set", layout + ".enabled=true"],
+        switch = "pulsarv4" if major == 4 else layout
+        initial = subprocess.check_output(command + ["--set", switch + ".enabled=true"],
                                           input=json.dumps(values), text=True)
         objects = self.objects(initial)
         for (kind, name), obj in objects.items():
@@ -167,8 +189,10 @@ class PulsarSelection(unittest.TestCase):
                 if action in (None, "prepare"):
                     self.assertEqual(image, obj["spec"]["template"]["spec"]["containers"][0]["image"])
                     expected = 0 if action and name.endswith("-recovery") else obj["spec"]["replicas"]
+                    if override == "broker.replicaCount=1" and name.endswith("-broker"):
+                        expected = 1
                     self.assertEqual(count, expected)
-                if name.endswith("-zookeeper"):
+                if major != 4 and name.endswith("-zookeeper"):
                     self.assertEqual(image, source)
                 if action == "bookies" and name.endswith("-bookie"):
                     self.assertEqual(ordinal, partition)
@@ -182,7 +206,23 @@ class PulsarSelection(unittest.TestCase):
         step(None)
         step(None)
         step(None, error="Cannot remove", override="components.broker=false")
-        if release != "example" or custom:
+        if release != "example":
+            return
+        for route in ("pulsar.enabled=false,pulsarv3.enabled=false",
+                      "externalPulsar.enabled=true,externalPulsar.host=outside"):
+            step(None, error="Cannot discard", override="fullnameOverride=changed," + route)
+            step(None, override="broker.replicaCount=1," + route)
+        if custom:
+            return
+        for component in ("broker", "proxy", "bookkeeper", "zookeeper", "autorecovery"):
+            step(None, error="positive replica", override=component + ".replicaCount=0")
+        # Older charts could already have left a broker at zero.
+        broker = next(obj for name, obj in fixture["StatefulSet"].items() if name.endswith("-broker"))
+        broker["spec"]["replicas"] = 0
+        broker["status"].update(replicas=0, readyReplicas=0, updatedReplicas=0)
+        step(None, override="broker.replicaCount=1")
+        step(None)
+        if major == 4:
             return
         for hop in (["3.0.7", "4.0.15"] if major == 2 else ["4.0.15"]):
             step("finish", error="Finish requires")

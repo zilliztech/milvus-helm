@@ -73,6 +73,10 @@
         {{- range $obj := list $svc $cm -}}
           {{- if and $obj (or (ne (index $obj.metadata.annotations "meta.helm.sh/release-name") $.Release.Name) (ne (index $obj.metadata.annotations "meta.helm.sh/release-namespace") $.Release.Namespace)) }}{{ fail (printf "Conflicting Pulsar resource for %s" $name) }}{{ end -}}
         {{- end -}}
+        {{- $chart := default "" (default dict $sts.metadata.labels).chart -}}
+        {{- if and (regexMatch "^pulsar(v[23])?-" $chart) (ne (hasPrefix "pulsarv3-" $chart) (eq $key "pulsarv3")) -}}
+          {{- fail "Cannot discard the original Pulsar layout. Restore the original resource names" -}}
+        {{- end -}}
         {{- $ann := $sts.metadata.annotations -}}
         {{- if or (ne (index $ann "meta.helm.sh/release-name") $.Release.Name) (ne (index $ann "meta.helm.sh/release-namespace") $.Release.Namespace) }}{{ fail (printf "Unexpected owner for %s" $name) }}{{ end -}}
         {{- if ne $sts.spec.serviceName $name }}{{ fail (printf "Unexpected governing service for %s" $name) }}{{ end -}}
@@ -118,7 +122,23 @@
     {{- include "milvus.pulsar.plan" (dict "live" $live "layout" $layout "values" (index $v $layout) "want" $want "upgrade" $upgrade "step" $step) -}}
   {{- else if $want }}{{ fail "Cannot install embedded Pulsar during upgrade" }}{{ end -}}
   {{- $disabled := and (not $want) (or (hasKey $v.pulsarv3 "enabled") (hasKey $v.pulsarv4 "enabled")) -}}
-  {{- if and (not $layout) (not $other) (not $disabled) }}{{ fail "Cannot confirm existing Pulsar layout. Use --dry-run=server with original values" }}{{ end -}}
+  {{- if not $layout -}}
+    {{- if not (or $other $disabled) }}{{ fail "Cannot confirm existing Pulsar layout. Use --dry-run=server with original values" }}{{ end -}}
+    {{/* A renamed release resource cannot be discovered by its new name.
+         Only consult ownership metadata on this no-layout fallback. */}}
+    {{- $sets := lookup "apps/v1" "StatefulSet" $.Release.Namespace "" -}}
+    {{- if not (hasKey $sets "items") }}{{ fail "Cannot confirm absence of embedded Pulsar. Use --dry-run=server" }}{{ end -}}
+    {{- range $sets.items -}}
+      {{- $labels := default dict .metadata.labels -}}
+      {{- $annotations := default dict .metadata.annotations -}}
+      {{- $owner := index $annotations "meta.helm.sh/release-name" -}}
+      {{- if or (eq $owner $.Release.Name) (eq $labels.release $.Release.Name) -}}
+        {{- if or (regexMatch "^pulsar(v[23])?-" (default "" $labels.chart)) (has (default "" $labels.app) (list "pulsar" "pulsarv3")) -}}
+          {{- fail "Cannot discard existing Pulsar StatefulSets. Restore the original resource names and values" -}}
+        {{- end -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
 {{- end -}}
 {{- dict "live" $live "layout" $layout "version" $version "route" (ternary "" $layout $other) | toJson -}}
 {{- end -}}
