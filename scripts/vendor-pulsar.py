@@ -1,9 +1,14 @@
 """Regenerate the local Pulsar dependencies from the pinned Milvus release."""
 from pathlib import Path
+import argparse
 import io
 import re
 import subprocess
 import tarfile
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--sources-only", action="store_true", help="Prepare local file dependencies without changing tracked archives")
+args = parser.parse_args()
 
 root = Path(__file__).resolve().parents[1]
 base = "85bb4b4a19cb5b67d8af8350a100b7f45c670c17"
@@ -33,4 +38,5 @@ for package, alias in [("pulsarv2-2.7.8", "pulsar"), ("pulsar-3.3.0", "pulsarv3"
     index.write_text('{{ define "' + prefix + '.render" }}\n' +
                      ''.join('---\n{{ include "' + key + '" . }}\n' for key in sorted(entries)) +
                      '{{ end }}\n')
-    subprocess.run(["helm", "package", root / "vendor" / name, "-d", root / path.rsplit("/",1)[0]], check=True)
+    if not args.sources_only:
+        subprocess.run(["helm", "package", root / "vendor" / name, "-d", root / path.rsplit("/",1)[0]], check=True)
