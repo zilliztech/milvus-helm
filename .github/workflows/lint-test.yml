@@ -24,6 +24,9 @@ jobs:
         with:
           version: v3.12.3
 
+      - name: Prepare local Pulsar dependencies
+        run: python3 scripts/vendor-pulsar.py --sources-only
+
       - name: Add dependency chart repos
         run: |
           helm repo add bitnami https://charts.bitnami.com/bitnami
@@ -43,6 +46,10 @@ jobs:
           if [[ -n "$changed" ]]; then
             echo "::set-output name=changed::true"
           fi
+
+      - name: Check Milvus Pulsar selection
+        if: steps.list-changed.outputs.changed == 'true'
+        run: python3 scripts/test-pulsar.py
 
       - name: Create KinD cluster
         uses: helm/kind-action@v1.2.0
