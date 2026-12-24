@@ -655,11 +655,17 @@ external MQ settings. The chart reads the release's StatefulSets, Services
 and ConfigMaps. Migration also requires read access to Pods. For an upgrade
 preview, use Helm 3.14+ with `--dry-run=server`. Offline rendering cannot
 identify an existing cluster. A historical external Pulsar release may
-still own an embedded cluster. Keep both the route and those resources.
+still own an embedded cluster. Keep the external settings throughout
+ordinary upgrades and any explicit staged migration of that cluster.
+Migration changes only the embedded stack. An external-only release
+cannot add a stack during upgrade.
 When no layout matches a disabled or external route, Helm needs permission
 to list StatefulSets in the release namespace to check for renamed resources.
-Keep positive replica counts for all five roles. Only the migration sequence
-can pause AutoRecovery. Restore a previously scaled-down broker by setting
+Keep positive replica counts for all enabled roles. Ordinary upgrades
+honor changes to `autorecovery.replicaCount` and preserve installations
+with `components.autorecovery=false` and no AutoRecovery resources.
+Staged migration requires AutoRecovery and controls its replica count
+until the migration finishes. Restore a previously scaled-down broker by setting
 its replica count to a positive value in an ordinary upgrade.
 
 #### Staged migration of an existing release

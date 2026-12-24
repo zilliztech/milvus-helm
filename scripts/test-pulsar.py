@@ -67,6 +67,8 @@ class PulsarSelection(unittest.TestCase):
             (["--set", "pulsar.enabled=true,pulsarv3.enabled=true"], "only one"),
             (["--set", "pulsar.enabled=true,pulsarv4.enabled=true"], "only one"),
             (["--is-upgrade", "--set", "pulsarv4.enabled=true,pulsarv4.upgrade.step=prepare,customConfigMap=other"], "chart-managed"),
+            (["--is-upgrade", "--set", "externalPulsar.enabled=true,pulsarv4.enabled=true,"
+              "pulsarv4.upgrade.step=prepare"], "Cannot install embedded Pulsar during upgrade"),
             (["--is-upgrade"], "Cannot confirm"),
         ]:
             result = render(*args)
@@ -100,6 +102,9 @@ class PulsarSelection(unittest.TestCase):
                     'lookup "apps/v1" "StatefulSet" $.Release.Namespace ""',
                     'dict "items" (values $.Values.fixture.StatefulSet)')))
             self.check_no_embedded(chart)
+            for major in (2, 3):
+                self.exercise_hops(chart, major, recovery=False)
+                self.exercise_hops(chart, major, external=True)
             for major in (2, 3, 4):
                 self.exercise_hops(chart, major)
                 self.exercise_hops(chart, major, release="demo-pulsarv3")
@@ -132,7 +137,7 @@ class PulsarSelection(unittest.TestCase):
         return {(d["kind"], d["metadata"]["name"]): d for d in docs
                 if d["kind"] != "Job" and not (d["metadata"].get("annotations") or {}).get("helm.sh/hook")}
 
-    def exercise_hops(self, chart, major, release="example", custom=False):
+    def exercise_hops(self, chart, major, release="example", custom=False, recovery=True, external=False):
         layout = "pulsar" if major == 2 else f"pulsarv{major}"
         owner = {"meta.helm.sh/release-name": release,
                  "meta.helm.sh/release-namespace": "default"}
@@ -140,6 +145,8 @@ class PulsarSelection(unittest.TestCase):
         source = "apachepulsar/pulsar:" + ("2.9.5" if major == 2 else "3.0.7")
         values = {layout: {"broker": {"replicaCount": 1}, "proxy": {"replicaCount": 1},
                            "zookeeper": {"replicaCount": 1}}}
+        if not recovery:
+            values[layout]["components"] = {"autorecovery": False}
         if custom:
             for key in ("pulsar", "pulsarv3", "pulsarv4"):
                 values.setdefault(key, {})["fullnameOverride"] = "shared-name"
@@ -147,6 +154,11 @@ class PulsarSelection(unittest.TestCase):
         switch = "pulsarv4" if major == 4 else layout
         initial = subprocess.check_output(command + ["--set", switch + ".enabled=true"],
                                           input=json.dumps(values), text=True)
+        # Historical installs could own a stack while routing to external Pulsar.
+        if external:
+            values["externalPulsar"] = {"enabled": True, "host": "outside", "port": 6657,
+                                        "tenant": "legacy", "namespace": "remote",
+                                        "authPlugin": "examplePlugin", "authParams": "exampleParams"}
         objects = self.objects(initial)
         for (kind, name), obj in objects.items():
             if kind not in fixture or obj["metadata"].get("labels", {}).get("app") != layout:
@@ -157,7 +169,7 @@ class PulsarSelection(unittest.TestCase):
                 replicas = obj["spec"]["replicas"]
                 obj["status"] = {"observedGeneration": 1, "replicas": replicas,
                                  "readyReplicas": replicas, "updatedReplicas": replicas}
-        self.assertEqual(len(fixture["StatefulSet"]), 5)
+        self.assertEqual(len(fixture["StatefulSet"]), 5 if recovery else 4)
 
         def step(action, partition=0, error=None, override=None):
             for name, obj in fixture["StatefulSet"].items():
@@ -184,6 +196,10 @@ class PulsarSelection(unittest.TestCase):
                 return
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertNotIn("kind: Job", result.stdout)
+            if external:
+                for field in ("address: outside", "port: 6657", 'tenant: "legacy"', "namespace: remote",
+                              "authPlugin: examplePlugin", "authParams: exampleParams"):
+                    self.assertIn(field, result.stdout)
             rendered = self.objects(result.stdout)
             self.assertEqual(set(objects), set(rendered))
             for name, obj in fixture["StatefulSet"].items():
@@ -200,6 +216,8 @@ class PulsarSelection(unittest.TestCase):
                     expected = 0 if action and name.endswith("-recovery") else obj["spec"]["replicas"]
                     if override == "broker.replicaCount=1" and name.endswith("-broker"):
                         expected = 1
+                    if name.endswith("-recovery") and (override or "").startswith("autorecovery.replicaCount="):
+                        expected = int(override.split("=")[1])
                     self.assertEqual(count, expected)
                 if major != 4 and name.endswith("-zookeeper"):
                     self.assertEqual(image, source)
@@ -214,6 +232,14 @@ class PulsarSelection(unittest.TestCase):
 
         step(None)
         step(None)
+        if not recovery:
+            hop = "3.0.7" if major == 2 else "4.0.15"
+            step("prepare", error="Migration requires AutoRecovery")
+            step(None, error="incomplete Pulsar layout", override="components.autorecovery=true")
+            return
+        step(None, override="autorecovery.replicaCount=2")
+        step(None, override="autorecovery.replicaCount=1")
+        step(None, error="Cannot remove", override="components.autorecovery=false")
         step(None, error="Cannot remove", override="components.broker=false")
         if release != "example":
             return
