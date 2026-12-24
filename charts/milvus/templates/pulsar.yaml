@@ -3,6 +3,13 @@
   {{- $ctx := deepCopy (index .Subcharts $s.layout) -}}
   {{- $flags := dict -}}
   {{- $v4 := include "milvus.pulsar.image4" . -}}
+  {{- if eq $s.layout "pulsarv4" -}}
+    {{- $_ := set $ctx.Values "defaultPulsarImageRepository" "apachepulsar/pulsar" -}}
+    {{- $_ := set $ctx.Values "defaultPulsarImageTag" (trimPrefix "apachepulsar/pulsar:" $v4) -}}
+    {{- range $component := list "broker" "zookeeper" -}}
+      {{- $_ := set (index $ctx.Values $component) "statefulsetUpgrade" (dict "enabled" false) -}}
+    {{- end -}}
+  {{- end -}}
   {{- if .Release.IsUpgrade -}}
     {{- range $component := list "broker" "proxy" "bookkeeper" "zookeeper" "autorecovery" -}}
       {{- if lt (int (index $ctx.Values $component).replicaCount) 1 }}{{ fail (printf "Expected a positive replica count for %s" $component) }}{{ end -}}
@@ -42,6 +49,13 @@
   {{- $_ := set $ctx.Values "milvusLegacyBookieUpgrade" (and (eq $s.layout "pulsar") (not (hasPrefix "2." $ctx.Values.images.bookie.tag))) -}}
   {{- if $flags.broker }}{{ $_ := set $ctx.Values.pulsar_metadata "image" $ctx.Values.images.broker }}{{ end -}}
   {{- $manifest := include (printf "embedded.%s.render" $s.layout) $ctx -}}
+  {{- if eq $s.layout "pulsarv4" -}}
+    {{- $_ := set $ctx.Values "defaultPulsarImageRepository" "apachepulsar/pulsar" -}}
+    {{- $_ := set $ctx.Values "defaultPulsarImageTag" (trimPrefix "apachepulsar/pulsar:" $v4) -}}
+    {{- range $component := list "broker" "zookeeper" -}}
+      {{- $_ := set (index $ctx.Values $component) "statefulsetUpgrade" (dict "enabled" false) -}}
+    {{- end -}}
+  {{- end -}}
   {{- if .Release.IsUpgrade -}}
     {{- include "milvus.pulsar.validate" (dict "manifest" $manifest "live" $s.live "step" (default "hold" (default dict .Values.pulsarv4.upgrade).step)) -}}
   {{- end -}}

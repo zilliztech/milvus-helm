@@ -1,5 +1,12 @@
 {{- define "milvus.pulsar.selection" -}}
 {{- if not (hasKey . "_milvusPulsar") -}}
+{{- if or (not (kindIs "bool" .Values.renderRawPulsarCharts)) .Values.renderRawPulsarCharts }}{{ fail "Raw Pulsar templates cannot be enabled" }}{{ end -}}
+{{- range $alias, $version := dict "pulsar" "2.7.8" "pulsarv3" "3.3.0" -}}
+  {{- $defaults := $.Files.Get (printf "%s-defaults.yaml" $alias) | fromYaml -}}
+  {{- $values := mergeOverwrite $defaults (index $.Values $alias) -}}
+  {{- $_ := set $.Values $alias $values -}}
+  {{- $_ := set $.Subcharts $alias (dict "Chart" (dict "Name" $alias "Version" $version "AppVersion" (ternary "2.7.4" "3.0.2" (eq $alias "pulsar"))) "Values" $values "Release" $.Release "Capabilities" $.Capabilities "Template" $.Template "Files" $.Files) -}}
+{{- end -}}
 {{- $_ := set . "_milvusPulsar" (include "milvus.pulsar.resolve" .) -}}
 {{- end -}}
 {{- index . "_milvusPulsar" -}}
@@ -33,32 +40,9 @@
     {{- $want = "pulsarv4" -}}
   {{- end -}}
   {{- $version = $want -}}
-  {{- $layout = ternary "pulsarv3" $want (eq $want "pulsarv4") -}}
+  {{- $layout = $want -}}
 {{- else -}}
-  {{- $layouts := list "pulsar" "pulsarv3" -}}
-  {{- $base2 := include "embedded.pulsar.fullname" .Subcharts.pulsar -}}
-  {{- $base3 := include "embedded.pulsarv3.fullname" .Subcharts.pulsarv3 -}}
-  {{- if eq $base2 $base3 -}}
-    {{/* Both aliases can resolve to the release name. ZooKeeper keeps the
-         original major even after the broker has migrated. */}}
-    {{- range $key := $layouts -}}
-      {{- $name := printf "%s-%s" $base2 (index $.Subcharts $key).Values.zookeeper.component -}}
-      {{- $zk := lookup "apps/v1" "StatefulSet" $.Release.Namespace $name -}}
-      {{- if $zk -}}
-        {{- $chart := default "" (default dict $zk.metadata.labels).chart -}}
-        {{- if hasPrefix "pulsarv3-" $chart }}{{ $layouts = list "pulsarv3" -}}
-        {{- else if hasPrefix "pulsar-" $chart }}{{ $layouts = list "pulsar" -}}
-        {{- else -}}
-          {{- range $zk.spec.template.spec.containers -}}
-            {{- if and (eq .name $name) (regexMatch ":[234][.]" .image) -}}
-              {{- $layouts = list (ternary "pulsar" "pulsarv3" (contains ":2." .image)) -}}
-            {{- end -}}
-          {{- end -}}
-        {{- end -}}
-      {{- end -}}
-    {{- end -}}
-  {{- end -}}
-  {{- range $key := $layouts -}}
+  {{- range $key := list "pulsar" "pulsarv3" "pulsarv4" -}}
     {{- $ctx := index $.Subcharts $key -}}
     {{- $base := include (printf "embedded.%s.fullname" $key) $ctx -}}
     {{- $found := 0 -}}
@@ -74,12 +58,14 @@
           {{- if and $obj (or (ne (index $obj.metadata.annotations "meta.helm.sh/release-name") $.Release.Name) (ne (index $obj.metadata.annotations "meta.helm.sh/release-namespace") $.Release.Namespace)) }}{{ fail (printf "Conflicting Pulsar resource for %s" $name) }}{{ end -}}
         {{- end -}}
         {{- $chart := default "" (default dict $sts.metadata.labels).chart -}}
-        {{- if and (regexMatch "^pulsar(v[23])?-" $chart) (ne (hasPrefix "pulsarv3-" $chart) (eq $key "pulsarv3")) -}}
-          {{- fail "Cannot discard the original Pulsar layout. Restore the original resource names" -}}
+        {{- if and (regexMatch "^pulsar(v[234])?-" $chart) (not (hasPrefix (printf "%s-" $key) $chart)) -}}
+          {{- continue -}}
         {{- end -}}
         {{- $ann := $sts.metadata.annotations -}}
         {{- if or (ne (index $ann "meta.helm.sh/release-name") $.Release.Name) (ne (index $ann "meta.helm.sh/release-namespace") $.Release.Namespace) }}{{ fail (printf "Unexpected owner for %s" $name) }}{{ end -}}
-        {{- if ne $sts.spec.serviceName $name }}{{ fail (printf "Unexpected governing service for %s" $name) }}{{ end -}}
+        {{- $serviceName := $name -}}
+        {{- if and (eq $key "pulsarv4") (has $role (list "broker" "zookeeper")) }}{{ $serviceName = printf "%s-headless" $name }}{{ end -}}
+        {{- if ne $sts.spec.serviceName $serviceName }}{{ fail (printf "Unexpected governing service for %s" $name) }}{{ end -}}
         {{- if and $sts.spec.selector (ne (index $sts.spec.selector.matchLabels "component") (index $ctx.Values $role).component) }}{{ fail (printf "Unexpected selector for %s" $name) }}{{ end -}}
         {{- $found = add1 $found -}}
         {{- $img := "" -}}
@@ -109,7 +95,7 @@
           {{- end -}}
         {{- end -}}
         {{- $storage := include "milvus.pulsar.storage" $sts -}}
-        {{- $_ := set $live $imageKey (dict "name" $name "originalCount" $originalCount "service" (not (empty $svc)) "storage" $storage "image" $img "partition" $part "count" $n "ready" $ready) -}}
+        {{- $_ := set $live $imageKey (dict "name" $name "serviceName" $serviceName "originalCount" $originalCount "service" (not (empty $svc)) "storage" $storage "image" $img "partition" $part "count" $n "ready" $ready) -}}
         {{- if eq $role "broker" }}{{ $version = $key }}{{ end -}}
       {{- end -}}
     {{- end -}}
@@ -133,7 +119,7 @@
       {{- $annotations := default dict .metadata.annotations -}}
       {{- $owner := index $annotations "meta.helm.sh/release-name" -}}
       {{- if or (eq $owner $.Release.Name) (eq $labels.release $.Release.Name) -}}
-        {{- if or (regexMatch "^pulsar(v[23])?-" (default "" $labels.chart)) (has (default "" $labels.app) (list "pulsar" "pulsarv3")) -}}
+        {{- if or (regexMatch "^pulsar(v[234])?-" (default "" $labels.chart)) (has (default "" $labels.app) (list "pulsar" "pulsarv3" "pulsarv4")) -}}
           {{- fail "Cannot discard existing Pulsar StatefulSets. Restore the original resource names and values" -}}
         {{- end -}}
       {{- end -}}

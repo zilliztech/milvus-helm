@@ -28,7 +28,7 @@
   {{- if or (not $sts) (not (hasKey $objects (printf "ConfigMap/%s" $name))) (and $state.service (not (hasKey $objects (printf "Service/%s" $name)))) -}}
     {{- fail (printf "Cannot remove existing Pulsar resources for %s" $name) -}}
   {{- end -}}
-  {{- if ne $sts.spec.serviceName $name }}{{ fail (printf "Cannot change governing Service for %s" $name) }}{{ end -}}
+  {{- if ne $sts.spec.serviceName $state.serviceName }}{{ fail (printf "Cannot change governing Service for %s" $name) }}{{ end -}}
   {{- $part := dig "rollingUpdate" "partition" 0 (default dict $sts.spec.updateStrategy) | int -}}
   {{- if ne $part (int $state.partition) }}{{ fail (printf "Unexpected partition for %s" $name) }}{{ end -}}
   {{- $image := "" -}}
