@@ -20,10 +20,10 @@ def render(*options):
 class PulsarSelection(unittest.TestCase):
     def test_versions(self):
         for values, tag, layout in [
-            ("", "4.0.15@sha256:", "pulsarv3"),
-            ("pulsar.enabled=false", "4.0.15@sha256:", "pulsarv3"),
+            ("", "4.0.15@sha256:", "pulsarv4"),
+            ("pulsar.enabled=false", "4.0.15@sha256:", "pulsarv4"),
             ("pulsar.enabled=false,pulsarv3.enabled=false,pulsarv4.enabled=true",
-             "4.0.15@sha256:", "pulsarv3"),
+             "4.0.15@sha256:", "pulsarv4"),
             ("pulsarv3.enabled=true", "3.0.7", "pulsarv3"),
             ("pulsar.enabled=true,pulsarv3.enabled=false", "2.9.5", "pulsar"),
         ]:
@@ -31,6 +31,12 @@ class PulsarSelection(unittest.TestCase):
                 result = render("--set", values) if values else render()
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(f"address: example-{layout}-proxy", result.stdout)
+                version = {"pulsar": "2.7.8", "pulsarv3": "3.3.0", "pulsarv4": "4.8.0"}[layout]
+                sets = [o for (kind, name), o in self.objects(result.stdout).items()
+                        if kind == "StatefulSet" and "pulsar" in name]
+                self.assertEqual(len(sets), 5)
+                self.assertEqual({o["metadata"]["labels"]["chart"] for o in sets},
+                                 {layout + "-" + version})
                 images = [line for line in result.stdout.splitlines()
                           if "image:" in line and "apachepulsar/" in line]
                 self.assertGreaterEqual(len(images), 5)
@@ -70,8 +76,8 @@ class PulsarSelection(unittest.TestCase):
     def test_runtime_configuration(self):
         result = render("--set", "pulsarv4.enabled=true")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("org.apache.pulsar.metrics.prometheus.bookkeeper.PrometheusMetricsProvider",
-                      result.stdout)
+        self.assertNotIn('helm.sh/hook": pre-upgrade', result.stdout)
+        self.assertIn('serviceName: "example-pulsarv4-broker-headless"', result.stdout)
         self.assertNotIn("org.apache.bookkeeper.stats.prometheus", result.stdout)
         self.assertIn("{ echo ruok; sleep 1; } | nc 127.0.0.1", result.stdout)
         self.assertNotIn("nc -q", result.stdout)
@@ -79,7 +85,7 @@ class PulsarSelection(unittest.TestCase):
         self.assertEqual(result.stdout.count('statusFilePath: "/pulsar/logs/status"'), 2)
         legacy = render("--set", "pulsarv3.enabled=true")
         self.assertIn("org.apache.bookkeeper.stats.prometheus", legacy.stdout)
-        self.assertIn("/pulsar/logs/status", legacy.stdout)
+        self.assertIn("/pulsar/status", legacy.stdout)
 
     def test_migration(self):
         # Replace only lookup calls in a disposable chart. Every transition
@@ -127,7 +133,7 @@ class PulsarSelection(unittest.TestCase):
                 if d["kind"] != "Job" and not (d["metadata"].get("annotations") or {}).get("helm.sh/hook")}
 
     def exercise_hops(self, chart, major, release="example", custom=False):
-        layout = "pulsar" if major == 2 else "pulsarv3"
+        layout = "pulsar" if major == 2 else f"pulsarv{major}"
         owner = {"meta.helm.sh/release-name": release,
                  "meta.helm.sh/release-namespace": "default"}
         fixture = {kind: {} for kind in ("StatefulSet", "Service", "ConfigMap", "Pod")}
@@ -135,7 +141,7 @@ class PulsarSelection(unittest.TestCase):
         values = {layout: {"broker": {"replicaCount": 1}, "proxy": {"replicaCount": 1},
                            "zookeeper": {"replicaCount": 1}}}
         if custom:
-            for key in ("pulsar", "pulsarv3"):
+            for key in ("pulsar", "pulsarv3", "pulsarv4"):
                 values.setdefault(key, {})["fullnameOverride"] = "shared-name"
         command = ["helm", "template", release, str(chart), "-f", "-"]
         switch = "pulsarv4" if major == 4 else layout
@@ -182,6 +188,9 @@ class PulsarSelection(unittest.TestCase):
             self.assertEqual(set(objects), set(rendered))
             for name, obj in fixture["StatefulSet"].items():
                 spec = rendered["StatefulSet", name]["spec"]
+                self.assertEqual(rendered["StatefulSet", name]["metadata"]["labels"]["chart"],
+                                 obj["metadata"]["labels"]["chart"])
+                self.assertEqual(spec["serviceName"], obj["spec"]["serviceName"])
                 image = next(c["image"] for c in spec["template"]["spec"]["containers"]
                              if c["name"] == name)
                 count = spec["replicas"]

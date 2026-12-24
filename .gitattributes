@@ -1,0 +1,3 @@
+# Generated from the original Pulsar packages by scripts/vendor-pulsar.py.
+charts/milvus/templates/_pulsar*_generated.tpl linguist-generated=true
+charts/milvus/pulsar*-defaults.yaml linguist-generated=true

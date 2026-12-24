@@ -625,10 +625,23 @@ The following table lists the configurable parameters of the Text Embeddings Inf
 
 ### Pulsar Configuration
 
-New embedded installations default to Apache Pulsar 4.0.15. The broker
-version and Helm dependency version are independent. Pulsar 4 uses the
-4.5.0 subchart (Kubernetes 1.25+) with the original v3 layout and settings under `pulsarv3`. Pulsar 2 uses
-the 2.7.8 chart layout. Leave the switches unset or select one boolean:
+New embedded installations default to Apache Pulsar 4.0.15. Select one
+version or leave the switches unset. Each new installation uses a separate
+chart and configuration section.
+
+| Settings | Subchart | Broker | Resource prefix |
+| --- | --- | --- | --- |
+| `pulsar` | pulsarv2 2.7.8 | 2.9.5 | RELEASE-pulsar |
+| `pulsarv3` | pulsar 3.3.0 | 3.0.7 | RELEASE-pulsarv3 |
+| `pulsarv4` | pulsarv4 4.8.0 | 4.0.15 | RELEASE-pulsarv4 |
+
+The 4.8.0 subchart requires Kubernetes 1.25+. Its upstream appVersion is
+5.0.0. Milvus pins the Pulsar image to 4.0.15 by digest and disables the
+StatefulSet replacement hooks. New broker and ZooKeeper StatefulSets use
+headless governing Services. Existing 2.x and 3.x installations keep their
+own subchart, names, Services and storage throughout a staged image upgrade.
+Continue using the original layout's settings for replicas and volumes after
+migration. Only the target switch and migration steps use `pulsarv4`.
 
 | Embedded version | Example |
 | --- | --- |
@@ -696,9 +709,14 @@ After the final proxy rollout run `STEP=finish` with partition 0, then
 `STEP=hold` with `HOP=auto` and partition 0. Repeat an ordinary upgrade,
 verify broker routing, search, writes and backlog, then resume clients.
 
-Maintainers can regenerate the patched dependencies from the pinned release
-with `python3 scripts/vendor-pulsar.py` at the repository root before
-`helm dependency build charts/milvus`. The installable archives are checked in.
+The two original archives are checked in unchanged. Helm resolves dependency
+conditions before it can inspect the running release. To defer selection,
+`scripts/vendor-pulsar.py` generates namespaced templates and defaults from
+the original archives and packages the independent 4.x dependency. Keep
+`renderRawPulsarCharts` false to prevent duplicate rendering. Run
+`python3 scripts/vendor-pulsar.py --sources-only` before a local dependency
+build to verify generated sources and prepare the vendor directories offline.
+Use the same command without the flag to regenerate after a source change.
 
 You can find more information at:
 * [https://pulsar.apache.org/charts](https://pulsar.apache.org/charts)

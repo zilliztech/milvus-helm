@@ -116,7 +116,8 @@ mq:
 messageQueue: woodpecker
 
 
-{{- else if eq $route "pulsarv3" }}
+{{- else if or (eq $route "pulsarv3") (eq $route "pulsarv4") }}
+{{- $cfg := index .Values $route }}
 
 mq:
   type: pulsar
@@ -124,9 +125,9 @@ mq:
 messageQueue: pulsar
 
 pulsar:
-  address: {{ include "embedded.pulsarv3.fullname" .Subcharts.pulsarv3 }}-{{ .Values.pulsarv3.proxy.component }}
-  port: {{ .Values.pulsarv3.proxy.ports.pulsar }}
-  maxMessageSize: {{ .Values.pulsarv3.broker.configData.maxMessageSize }}
+  address: {{ include (printf "embedded.%s.fullname" $route) (index .Subcharts $route) }}-{{ $cfg.proxy.component }}
+  port: {{ $cfg.proxy.ports.pulsar }}
+  maxMessageSize: {{ $cfg.broker.configData.maxMessageSize }}
 {{- end }}
 
 {{- if .Values.externalKafka.enabled }}
