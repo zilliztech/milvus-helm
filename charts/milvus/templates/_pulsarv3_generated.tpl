@@ -2621,6 +2621,8 @@ spec:
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
+  annotations:
+    milvus.io/pulsar-settings: {{ .settingsHash | quote }}
   name: "{{ template "embedded.pulsarv3.fullname" . }}-{{ .Values.broker.component }}"
   namespace: {{ template "embedded.pulsarv3.namespace" . }}
   labels:

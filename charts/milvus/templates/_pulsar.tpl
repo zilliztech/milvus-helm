@@ -38,7 +38,7 @@
 {{- if not .Release.IsUpgrade -}}
   {{- if and $other $want }}{{ fail "Cannot install embedded Pulsar with another MQ" }}{{ end -}}
   {{- if and (not $other) (not $want) (not (hasKey $v.pulsarv3 "enabled")) (not (hasKey $v.pulsarv4 "enabled")) -}}
-    {{- $want = "pulsarv4" -}}
+    {{- $want = "pulsarv3" -}}
   {{- end -}}
   {{- $version = $want -}}
   {{- $layout = $want -}}
@@ -97,7 +97,10 @@
         {{- end -}}
         {{- $storage := include "milvus.pulsar.storage" $sts -}}
         {{- $_ := set $live $imageKey (dict "name" $name "serviceName" $serviceName "originalCount" $originalCount "service" (not (empty $svc)) "storage" $storage "image" $img "partition" $part "count" $n "ready" $ready) -}}
-        {{- if eq $role "broker" }}{{ $version = $key }}{{ end -}}
+        {{- if eq $role "broker" -}}
+          {{- $version = $key -}}
+          {{- $_ := set $live.broker "settingsHash" (default "" (index $ann "milvus.io/pulsar-settings")) -}}
+        {{- end -}}
       {{- end -}}
     {{- end -}}
     {{- if $found -}}

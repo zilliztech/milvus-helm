@@ -20,8 +20,8 @@ def render(*options):
 class PulsarSelection(unittest.TestCase):
     def test_versions(self):
         for values, tag, layout in [
-            ("", "4.0.15@sha256:", "pulsarv4"),
-            ("pulsar.enabled=false", "4.0.15@sha256:", "pulsarv4"),
+            ("", "3.0.7", "pulsarv3"),
+            ("pulsar.enabled=false", "3.0.7", "pulsarv3"),
             ("pulsar.enabled=false,pulsarv3.enabled=false,pulsarv4.enabled=true",
              "4.0.15@sha256:", "pulsarv4"),
             ("pulsarv3.enabled=true", "3.0.7", "pulsarv3"),
@@ -42,6 +42,19 @@ class PulsarSelection(unittest.TestCase):
                 self.assertGreaterEqual(len(images), 5)
                 for image in images:
                     self.assertIn("apachepulsar/pulsar:" + tag, image)
+
+    def test_required_components(self):
+        for layout in ("pulsar", "pulsarv3", "pulsarv4"):
+            for role in ("broker", "proxy", "bookkeeper", "zookeeper", "autorecovery"):
+                for option, message in [(f"components.{role}=false", "requires"),
+                                        (f"{role}.replicaCount=0", "positive replica")]:
+                    with self.subTest(layout=layout, option=option):
+                        result = render("--set", f"{layout}.enabled=true,{layout}.{option}")
+                        if option == "components.autorecovery=false":
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                        else:
+                            self.assertNotEqual(result.returncode, 0)
+                            self.assertIn(message, result.stderr)
 
     def test_other_routes(self):
         for values in ["externalPulsar.enabled=true,externalPulsar.host=outside",
@@ -226,6 +239,13 @@ class PulsarSelection(unittest.TestCase):
                     self.assertIn(":" + hop + "@sha256:", image)
                 if action == "finish" and not name.endswith("-zookeeper"):
                     self.assertIn(":4.0.15@sha256:", image)
+                if action:
+                    target = {"prepare": "recovery", "bookies": "bookie", "recovery": "recovery",
+                              "brokers": "broker", "proxies": "proxy"}.get(action)
+                    if not target or not name.endswith("-" + target):
+                        self.assertEqual(spec["template"], obj["spec"]["template"], (action, name))
+                annotations = rendered["StatefulSet", name]["metadata"].get("annotations") or {}
+                obj["metadata"]["annotations"] = dict(owner, **annotations)
                 obj["spec"] = spec
                 obj["status"].update(replicas=count, readyReplicas=count,
                                      updatedReplicas=count - ordinal)
@@ -272,8 +292,9 @@ class PulsarSelection(unittest.TestCase):
             step("prepare")
             step("bookies", 2, "Cannot change replicas", "autorecovery.replicaCount=2")
             step("bookies", 0, "partition")
-            step("bookies", 2)
-            step("bookies", 2)
+            for role in ("broker", "zookeeper"):
+                step("bookies", 2, "settings changed", f"{role}.resources.requests.cpu=700m")
+                step("bookies", 2)
             step("recovery", error="Complete bookie")
             step("bookies", 1)
             step("bookies", 0)

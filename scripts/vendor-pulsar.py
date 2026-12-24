@@ -70,6 +70,8 @@ for package, alias in [("pulsarv2-2.7.8", "pulsar"), ("pulsar-3.3.0", "pulsarv3"
                               rf'\1{prefix}.\2', text)
                 text = text.replace('(print $.Template.BasePath "/', '("' + prefix + '/')
                 role = dest.name.split("-")[0]
+                if legacy and dest.name == "broker-statefulset.yaml":
+                    text = text.replace('kind: StatefulSet\nmetadata:\n', 'kind: StatefulSet\nmetadata:\n  annotations:\n    milvus.io/pulsar-settings: {{ .settingsHash | quote }}\n', 1)
                 if role in ("broker", "proxy"):
                     text = text.replace(
                         'echo "OK" > status',

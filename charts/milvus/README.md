@@ -625,7 +625,7 @@ The following table lists the configurable parameters of the Text Embeddings Inf
 
 ### Pulsar Configuration
 
-New embedded installations default to Apache Pulsar 4.0.15. Select one
+New embedded installations default to Apache Pulsar 3.0.7. Set `pulsarv4.enabled=true` for 4.0.15. Select one
 version or leave the switches unset. Each new installation uses a separate
 chart and configuration section.
 
@@ -680,7 +680,10 @@ nodes. Its BookKeeper volumes must support Kubernetes fsGroup ownership
 changes for the non-root image.
 
 First perform an ordinary upgrade with the original values and confirm
-that the old version is healthy. Set `R`, `NS` and `CHART` to the release,
+that the old version is healthy. This records a settings digest on the
+broker StatefulSet. Keep all source layout settings except the version
+switch unchanged through finish, including on retries. If the digest
+differs mid-migration, restore the original values before retrying. Set `R`, `NS` and `CHART` to the release,
 namespace and candidate package. Use this command once per step.
 
 ```sh

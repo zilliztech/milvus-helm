@@ -1561,7 +1561,7 @@ tei:
 # helpers generated from the original packages.
 renderRawPulsarCharts: false
 
-# Default embedded layout for new releases. Select at most one version.
+# Opt in with pulsarv4.enabled=true. New releases default to pulsarv3. Select at most one version.
 pulsarv4:
   name: "pulsarv4" # note: nameOveride should be kept the same as the name field
   nameOverride: "pulsarv4"
