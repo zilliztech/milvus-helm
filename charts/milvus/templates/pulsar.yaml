@@ -11,11 +11,20 @@
       {{- $_ := set (index $ctx.Values $component) "statefulsetUpgrade" (dict "enabled" false) -}}
     {{- end -}}
   {{- end -}}
-  {{- if .Release.IsUpgrade -}}
-    {{- range $component := list "broker" "proxy" "bookkeeper" "zookeeper" "autorecovery" -}}
-      {{- if and (eq $component "autorecovery") (not $s.live.autorecovery) }}{{ continue }}{{ end -}}
-      {{- if lt (int (index $ctx.Values $component).replicaCount) 1 }}{{ fail (printf "Expected a positive replica count for %s" $component) }}{{ end -}}
+  {{/* Freeze the source layout before applying per-step image and partition changes.
+       Hash values rather than live Pod specs, which include API defaults. */}}
+  {{- if ne $s.layout "pulsarv4" -}}
+    {{- $_ := set $ctx "settingsHash" (omit $ctx.Values "enabled" | mustToJson | sha256sum) -}}
+  {{- end -}}
+  {{- range $component := list "broker" "proxy" "bookkeeper" "zookeeper" "autorecovery" -}}
+    {{- if and $.Release.IsInstall (not (index $ctx.Values.components $component)) -}}
+      {{- if eq $component "autorecovery" }}{{ continue }}{{ end -}}
+      {{- fail (printf "Embedded Pulsar requires %s" $component) -}}
     {{- end -}}
+    {{- if and $.Release.IsUpgrade (eq $component "autorecovery") (not $s.live.autorecovery) }}{{ continue }}{{ end -}}
+    {{- if lt (int (index $ctx.Values $component).replicaCount) 1 }}{{ fail (printf "Expected a positive replica count for %s" $component) }}{{ end -}}
+  {{- end -}}
+  {{- if .Release.IsUpgrade -}}
     {{- $_ := set $ctx.Values "initialize" false -}}
     {{- if ne $step "hold" -}}
       {{- if not $s.live.autorecovery.count -}}
@@ -55,6 +64,9 @@
   {{- $manifest := include (printf "embedded.%s.render" $s.layout) $ctx -}}
   {{- if .Release.IsUpgrade -}}
     {{- include "milvus.pulsar.validate" (dict "manifest" $manifest "live" $s.live "step" $step) -}}
+  {{- end -}}
+  {{- if and (ne $step "hold") (ne $s.live.broker.settingsHash $ctx.settingsHash) -}}
+    {{- fail "Pulsar settings changed or baseline missing. Run an ordinary upgrade before migration, then keep the original layout settings throughout every step" -}}
   {{- end -}}
   {{- $manifest -}}
 {{- end -}}
