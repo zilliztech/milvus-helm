@@ -25,14 +25,15 @@
     {{- end -}}
   {{- end -}}
 {{- end -}}
-{{- $other := or $v.externalPulsar.enabled $v.externalKafka.enabled $v.kafka.enabled $v.woodpecker.enabled (and (not $v.cluster.enabled) (has $v.standalone.messageQueue (list "woodpecker" "rocksmq" "natsmq"))) -}}
+{{- $otherMQ := or $v.externalKafka.enabled $v.kafka.enabled $v.woodpecker.enabled (and (not $v.cluster.enabled) (has $v.standalone.messageQueue (list "woodpecker" "rocksmq" "natsmq"))) -}}
+{{- $other := or $v.externalPulsar.enabled $otherMQ -}}
 {{- $layout := "" -}}
 {{- $live := dict -}}
 {{- $upgrade := default dict $v.pulsarv4.upgrade -}}
 {{- $step := default "hold" $upgrade.step -}}
 {{- if and (hasKey $upgrade "partition") (not (regexMatch "^(0|[1-9][0-9]*)$" (toString $upgrade.partition))) }}{{ fail "partition must be a non-negative integer" }}{{ end -}}
 {{- if and (not (empty $upgrade)) (or (ne $want "pulsarv4") (not .Release.IsUpgrade)) }}{{ fail "Migration options require an upgrade with only pulsarv4.enabled=true" }}{{ end -}}
-{{- if and (ne $step "hold") (or $other $v.customConfigMap) }}{{ fail "Migration requires a chart-managed embedded Pulsar route" }}{{ end -}}
+{{- if and (ne $step "hold") (or $otherMQ $v.customConfigMap) }}{{ fail "Migration requires chart-managed Pulsar configuration" }}{{ end -}}
 {{- $version := "" -}}
 {{- if not .Release.IsUpgrade -}}
   {{- if and $other $want }}{{ fail "Cannot install embedded Pulsar with another MQ" }}{{ end -}}
@@ -100,7 +101,9 @@
       {{- end -}}
     {{- end -}}
     {{- if $found -}}
-      {{- if or $layout (ne (int $found) 5) }}{{ fail "Ambiguous or incomplete Pulsar layout" }}{{ end -}}
+      {{- $withoutRecovery := and (not $ctx.Values.components.autorecovery) (not (hasKey $live "autorecovery")) -}}
+      {{- if or $layout (ne (int $found) (ternary 4 5 $withoutRecovery)) }}{{ fail "Ambiguous or incomplete Pulsar layout" }}{{ end -}}
+      {{- if and $withoutRecovery (ne $step "hold") }}{{ fail "Migration requires AutoRecovery" }}{{ end -}}
       {{- $layout = $key -}}
     {{- end -}}
   {{- end -}}
