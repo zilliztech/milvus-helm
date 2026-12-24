@@ -625,7 +625,7 @@ The following table lists the configurable parameters of the Text Embeddings Inf
 
 ### Pulsar Configuration
 
-New embedded installations default to Apache Pulsar 3.0.7. Set `pulsarv4.enabled=true` for 4.0.15. Select one
+New embedded installations default to Apache Pulsar 4.0.15. Select one
 version or leave the switches unset. Each new installation uses a separate
 chart and configuration section.
 
