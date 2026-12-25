@@ -715,6 +715,10 @@ original release name and storage layout. Do not switch subchart aliases.
 
 N is the current replica count of the role being rolled. For three
 bookies, issue three separate upgrades with partitions 2, 1 and 0.
+Each new Pod revision supplies its own BookKeeper metrics provider and
+broker or proxy status path. The shared ConfigMaps retain the source
+settings throughout the rollout so a pod below the partition can restart
+with the correct settings.
 Check `kubectl rollout status` for the affected StatefulSet and verify
 its Pods, images and revisions after every command. The chart recognizes
 the pinned OCI index, its Linux amd64 and arm64 manifests, and their

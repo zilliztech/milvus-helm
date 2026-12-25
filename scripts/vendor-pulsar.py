@@ -29,6 +29,65 @@ def generated(path, text):
         path.write_text(content)
 
 
+V3_STATS_PROVIDER = "org.apache.bookkeeper.stats.prometheus.PrometheusMetricsProvider"
+V4_STATS_PROVIDER = "org.apache.pulsar.metrics.prometheus.bookkeeper.PrometheusMetricsProvider"
+
+
+def v3_revision_config(text, filename):
+    """Keep shared ConfigMaps compatible with pods recreated from the old revision."""
+    role = {
+        "_bookkeeper.tpl": "bookie",
+        "bookkeeper-statefulset.yaml": "bookie",
+        "autorecovery-statefulset.yaml": "autorecovery",
+        "broker-statefulset.yaml": "broker",
+    }.get(filename)
+    if role:
+        override = (
+            'case "${PULSAR_PREFIX_statsProviderClass:-${statsProviderClass:-}}" in '
+            f'""|{V3_STATS_PROVIDER}) '
+            f'export PULSAR_PREFIX_statsProviderClass={V4_STATS_PROVIDER} ;; esac;'
+        )
+        text = re.sub(
+            r"(?m)^([ ]*)(bin/apply-config-from-env\.py conf/bookkeeper\.conf;)$",
+            lambda match: "\n".join(
+                match[1] + line for line in (
+                    "{{- if .Values.milvusV4." + role + " }}",
+                    override,
+                    "{{- end }}",
+                    match[2],
+                )
+            ),
+            text,
+        )
+    if filename in ("broker-statefulset.yaml", "proxy-statefulset.yaml"):
+        role = filename.split("-", 1)[0]
+        apply_config = f"          bin/apply-config-from-env.py conf/{role}.conf"
+        text = text.replace(
+            apply_config,
+            "          {{- if .Values.milvusV4." + role + " }}\n"
+            "          export PULSAR_PREFIX_statusFilePath=/pulsar/logs/status;\n"
+            "          {{- end }}\n" + apply_config,
+        ).replace(
+            'echo "OK" > status',
+            'echo "OK" > {{ if .Values.milvusV4.' + role
+            + ' }}"$PULSAR_PREFIX_statusFilePath"{{ else }}status{{ end }}',
+        )
+    if filename in ("broker-configmap.yaml", "proxy-configmap.yaml"):
+        role = filename.split("-", 1)[0]
+        text = text.replace(
+            '. }}/status"',
+            '. }}/{{ if .Values.milvusSharedV4.' + role + ' }}logs/{{ end }}status"',
+        )
+    if filename == "_bookkeeper.tpl":
+        text = text.replace(
+            V3_STATS_PROVIDER,
+            '{{ if .Values.milvusSharedV4.bookie }}' + V4_STATS_PROVIDER
+            + '{{ else }}' + V3_STATS_PROVIDER + '{{ end }}',
+            1,
+        )
+    return text
+
+
 
 def upstream():
     url = "https://archive.apache.org/dist/pulsar/helm-chart/4.8.0/pulsar-4.8.0.tgz"
@@ -70,6 +129,8 @@ for package, alias in [("pulsarv2-2.7.8", "pulsar"), ("pulsar-3.3.0", "pulsarv3"
                               rf'\1{prefix}.\2', text)
                 text = text.replace('(print $.Template.BasePath "/', '("' + prefix + '/')
                 role = dest.name.split("-")[0]
+                if alias == "pulsarv3":
+                    text = v3_revision_config(text, dest.name)
                 if alias == "pulsarv3" and dest.name == "broker-statefulset.yaml":
                     text = text.replace("kind: StatefulSet\nmetadata:\n", """kind: StatefulSet
 metadata:
@@ -80,22 +141,23 @@ metadata:
     {{- end }}
 """, 1)
                 if alias != "pulsar" and role in ("broker", "proxy"):
-                    text = text.replace(
-                        'echo "OK" > status',
-                        'echo "OK" > {{ if .Values.milvusV4.' + role + ' }}"/pulsar/logs/status"{{ else }}status{{ end }}',
-                    ).replace(
-                        '. }}/status"', '. }}/{{ if .Values.milvusV4.' + role + ' }}logs/{{ end }}status"',
-                    )
+                    if alias == "pulsarv4":
+                        text = text.replace(
+                            'echo "OK" > status',
+                            'echo "OK" > {{ if .Values.milvusV4.' + role + ' }}"/pulsar/logs/status"{{ else }}status{{ end }}',
+                        ).replace(
+                            '. }}/status"', '. }}/{{ if .Values.milvusV4.' + role + ' }}logs/{{ end }}status"',
+                        )
                     if dest.name.endswith("-statefulset.yaml"):
                         text = text.replace("    type: RollingUpdate", """    type: RollingUpdate
 {{- with .Values.%s.migrationPartition }}
     rollingUpdate:
       partition: {{ . }}
 {{- end }}""" % role)
-                if alias != "pulsar":
+                if alias == "pulsarv4":
                     text = text.replace(
-                        'org.apache.bookkeeper.stats.prometheus.PrometheusMetricsProvider',
-                        '{{ if .Values.milvusV4.bookie }}org.apache.pulsar.metrics.prometheus.bookkeeper.PrometheusMetricsProvider{{ else }}org.apache.bookkeeper.stats.prometheus.PrometheusMetricsProvider{{ end }}',
+                        V3_STATS_PROVIDER,
+                        '{{ if .Values.milvusV4.bookie }}' + V4_STATS_PROVIDER + '{{ else }}' + V3_STATS_PROVIDER + '{{ end }}',
                     )
                 if not dest.name.startswith("_"):
                     key = prefix + "/" + rel[len("templates/"):]

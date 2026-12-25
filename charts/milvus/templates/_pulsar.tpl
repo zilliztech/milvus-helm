@@ -112,6 +112,11 @@
         {{- end -}}
         {{- $storage := include "milvus.pulsar.storage" $sts -}}
         {{- $_ := set $live $imageKey (dict "name" $name "serviceName" $serviceName "originalCount" $originalCount "service" (not (empty $svc)) "storage" $storage "image" $img "partition" $part "count" $n "ready" $ready) -}}
+        {{- if and (eq $key "pulsarv3") (eq $img $v4) -}}
+          {{- $data := default dict $cm.data -}}
+          {{- $usesV4SharedConfig := or (eq (get $data "statusFilePath") "/pulsar/logs/status") (eq (get $data "statsProviderClass") "org.apache.pulsar.metrics.prometheus.bookkeeper.PrometheusMetricsProvider") -}}
+          {{- $_ := set (index $live $imageKey) "usesV4SharedConfig" $usesV4SharedConfig -}}
+        {{- end -}}
         {{- if eq $role "broker" -}}
           {{- $version = $key -}}
           {{- $_ := set $live.broker "settingsHash" (default "" (index $ann "milvus.io/pulsar-settings")) -}}
