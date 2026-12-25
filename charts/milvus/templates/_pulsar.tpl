@@ -43,10 +43,13 @@
   {{- $version = $want -}}
   {{- $layout = $want -}}
 {{- else -}}
+  {{- $v4 := include "milvus.pulsar.image4" $ -}}
+  {{- $digests := include "milvus.pulsar.imageDigests" $ | fromJson -}}
   {{- range $key := list "pulsar" "pulsarv3" "pulsarv4" -}}
     {{- $ctx := index $.Subcharts $key -}}
     {{- $base := include (printf "embedded.%s.fullname" $key) $ctx -}}
     {{- $found := 0 -}}
+    {{- $verifyPods := and (ne $step "hold") (eq $key "pulsarv3") -}}
     {{- range $role := list "broker" "proxy" "bookkeeper" "zookeeper" "autorecovery" -}}
       {{- $name := printf "%s-%s" $base (index $ctx.Values $role).component -}}
       {{- $sts := lookup "apps/v1" "StatefulSet" $.Release.Namespace $name -}}
@@ -71,6 +74,11 @@
         {{- $found = add1 $found -}}
         {{- $img := "" -}}
         {{- range $sts.spec.template.spec.containers }}{{ if eq .name $name }}{{ $img = .image }}{{ end }}{{ end -}}
+        {{- $phase := default "" (index $ann "milvus.io/pulsar-migration") -}}
+        {{/* Verify already-migrated layouts without a marker once before adopting them. */}}
+        {{- if and (eq $role "broker") (eq $key "pulsarv3") (eq $img $v4) (not $phase) -}}
+          {{- $verifyPods = true -}}
+        {{- end -}}
         {{- $imageKey := ternary "bookie" $role (eq $role "bookkeeper") -}}
         {{- $part := dig "rollingUpdate" "partition" 0 (default dict $sts.spec.updateStrategy) | int -}}
         {{- $n := int $sts.spec.replicas -}}
@@ -81,22 +89,20 @@
         {{- end -}}
         {{- $status := default dict $sts.status -}}
         {{- $ready := and (eq (int $status.observedGeneration) (int $sts.metadata.generation)) (eq (int $status.readyReplicas) $n) (eq (int $status.replicas) $n) (eq (int $status.updatedReplicas) (int (sub $n $part))) -}}
-        {{- if and (ne $step "hold") (eq $key "pulsarv3") -}}
+        {{- if $verifyPods -}}
           {{- if not $ready }}{{ fail (printf "Wait for %s rollout" $name) }}{{ end -}}
-          {{- $v4 := include "milvus.pulsar.image4" $ -}}
           {{- range $i := until $n -}}
             {{- $podName := printf "%s-%d" $name $i -}}
             {{- $pod := lookup "v1" "Pod" $.Release.Namespace $podName -}}
             {{- $updated := ge $i $part -}}
             {{- $revision := ternary $status.updateRevision $status.currentRevision $updated -}}
-            {{- $digest := "sha256:9c9947de139d4dd6c39fab55fac441ba431fc9d742eadc7833d5dcd6d1291720" -}}
-            {{- if and $updated (eq $img $v4) }}{{ $digest = last (splitList "@" $v4) }}{{ end -}}
+            {{- $allowed := ternary $digests.v4 $digests.v3 (and $updated (eq $img $v4)) -}}
             {{- $verified := false -}}
             {{- if and $pod (not $pod.metadata.deletionTimestamp) $revision (eq (index (default dict $pod.metadata.labels) "controller-revision-hash") $revision) -}}
               {{- range $owner := $pod.metadata.ownerReferences -}}
                 {{- if and $owner.controller (eq $owner.uid $sts.metadata.uid) -}}
                   {{- range $pod.status.containerStatuses -}}
-                    {{- if and .ready (eq .name $name) (hasSuffix $digest .imageID) }}{{ $verified = true }}{{ end -}}
+                    {{- if and .ready (eq .name $name) (has (regexFind "sha256:[a-f0-9]{64}$" .imageID) $allowed) }}{{ $verified = true }}{{ end -}}
                   {{- end -}}
                 {{- end -}}
               {{- end -}}
@@ -109,6 +115,7 @@
         {{- if eq $role "broker" -}}
           {{- $version = $key -}}
           {{- $_ := set $live.broker "settingsHash" (default "" (index $ann "milvus.io/pulsar-settings")) -}}
+          {{- $_ := set $live.broker "migrationPhase" $phase -}}
         {{- end -}}
       {{- end -}}
     {{- end -}}
@@ -146,4 +153,22 @@
 
 {{- define "milvus.pulsar.image4" -}}
 apachepulsar/pulsar:4.0.15@sha256:114e7dce01eddd86dd0bbff3f6cabda729be804bbe72952a0aa9458388c6c048
+{{- end -}}
+
+{{/* Each list contains the pinned index, linux/amd64 and linux/arm64 manifests, and
+     their OCI config digests. Runtimes can report any of these as the image ID. */}}
+{{- define "milvus.pulsar.imageDigests" -}}
+{{- dict
+  "v3" (list
+    "sha256:9c9947de139d4dd6c39fab55fac441ba431fc9d742eadc7833d5dcd6d1291720"
+    "sha256:7d4ced7f28aba691f986a4ac24e82b6d32345735dda1a90b8962f01314ef757e"
+    "sha256:bd73c343df790d3d6c33c39d3aa89b6f6f9337247189783299df2effe883da45"
+    "sha256:a8e8ebdf8cc4da6673821e8d04a45c7050a35fe56a873018c64c5368a51495f6"
+    "sha256:ead9ed839acea090fa06961d333fd60434e36e9644aaed5b1e8c227ad91cd22b")
+  "v4" (list
+    (last (splitList "@" (include "milvus.pulsar.image4" .)))
+    "sha256:7913a9372615251c29856dd141026c3481c78c8d11ef2836ed113c8baa16ed2e"
+    "sha256:26f7789c3328adc4db25d72cc8693d4d0ecef01ed0324b96dda803b11efa59b0"
+    "sha256:f8ba1840ab3e9a42d2a107f1c1614bf4a6f9fe6cb133f146869b21346e032d44"
+    "sha256:b5a68451d9dc4fdf16e3401da08d95813a2aa2215880d3f5e4fb4ced8c738991") | toJson -}}
 {{- end -}}
