@@ -10,6 +10,9 @@
 {{- $roles := list "bookie" "autorecovery" "broker" "proxy" -}}
 {{- if and $legacy (eq .want "pulsarv4") }}{{ fail "Use the existing offline 2.x to 3.x procedure before rolling 3.x to 4.x" }}{{ end -}}
 {{- if and (ne $step "hold") (ne .layout "pulsarv3") }}{{ fail "Only a pulsarv3 layout supports staged migration" }}{{ end -}}
+{{- if and (eq $step "hold") (eq $s.broker.migrationPhase "rolling") -}}
+  {{- fail "Finish the Pulsar migration after all roles are ready before running hold or an ordinary upgrade" -}}
+{{- end -}}
 {{- if or (eq $step "hold") (eq $step "finish") -}}
   {{- $major := .layout -}}
   {{- if and (not $legacy) (eq $s.broker.image $v4) }}{{ $major = "pulsarv4" }}{{ end -}}

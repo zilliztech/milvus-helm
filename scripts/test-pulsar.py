@@ -8,6 +8,24 @@ import unittest
 from pathlib import Path
 
 CHART = Path(__file__).resolve().parents[1] / "charts/milvus"
+IMAGE_IDS = {
+    "index": (
+        "sha256:9c9947de139d4dd6c39fab55fac441ba431fc9d742eadc7833d5dcd6d1291720",
+        "sha256:114e7dce01eddd86dd0bbff3f6cabda729be804bbe72952a0aa9458388c6c048",
+    ),
+    "amd64": (
+        "sha256:7d4ced7f28aba691f986a4ac24e82b6d32345735dda1a90b8962f01314ef757e",
+        "sha256:7913a9372615251c29856dd141026c3481c78c8d11ef2836ed113c8baa16ed2e",
+    ),
+    "arm64": (
+        "sha256:bd73c343df790d3d6c33c39d3aa89b6f6f9337247189783299df2effe883da45",
+        "sha256:26f7789c3328adc4db25d72cc8693d4d0ecef01ed0324b96dda803b11efa59b0",
+    ),
+    "arm64-config": (
+        "sha256:ead9ed839acea090fa06961d333fd60434e36e9644aaed5b1e8c227ad91cd22b",
+        "sha256:b5a68451d9dc4fdf16e3401da08d95813a2aa2215880d3f5e4fb4ced8c738991",
+    ),
+}
 
 
 def render(*options):
@@ -187,16 +205,16 @@ class PulsarSelection(unittest.TestCase):
                                  "readyReplicas": replicas, "updatedReplicas": replicas}
         self.assertEqual(len(fixture["StatefulSet"]), 5 if recovery else 4)
 
-        def step(action, partition=0, error=None, override=None, fault=None):
+        def step(action, partition=0, error=None, override=None, fault=None,
+                 values_override=None, image_id_type="index"):
             for name, obj in fixture["StatefulSet"].items():
                 image = obj["spec"]["template"]["spec"]["containers"][0]["image"]
                 boundary = obj["spec"]["updateStrategy"].get("rollingUpdate", {}).get("partition", 0)
                 obj["status"].update(currentRevision="old", updateRevision="new")
                 for i in range(obj["spec"]["replicas"]):
                     updated = i >= boundary
-                    digest = "sha256:9c9947de139d4dd6c39fab55fac441ba431fc9d742eadc7833d5dcd6d1291720"
-                    if updated and "@sha256:" in image:
-                        digest = image.split("@")[1]
+                    migrated = updated and ":4.0.15@" in image
+                    digest = IMAGE_IDS[image_id_type][int(migrated)]
                     pod = {
                         "metadata": {"ownerReferences": [{"uid": name, "controller": True}],
                                      "labels": {"controller-revision-hash": "new" if updated else "old"}},
@@ -207,7 +225,9 @@ class PulsarSelection(unittest.TestCase):
                         if fault == "revision":
                             pod["metadata"]["labels"]["controller-revision-hash"] = "old"
                         if fault == "digest":
-                            pod["status"]["containerStatuses"][0]["imageID"] = "wrong"
+                            pod["status"]["containerStatuses"][0]["imageID"] = "sha256:" + "0" * 64
+                        if fault == "source-digest":
+                            pod["status"]["containerStatuses"][0]["imageID"] = IMAGE_IDS["index"][0]
                     fixture["Pod"][f"{name}-{i}"] = pod
             options = [*command, "--is-upgrade"]
             if override:
@@ -217,6 +237,7 @@ class PulsarSelection(unittest.TestCase):
                 data[layout] = dict(values[layout], enabled=False)
                 data["pulsarv4"] = {"enabled": True, "upgrade": {
                     "hop": hop, "step": action, "partition": partition}}
+            data.update(values_override or {})
             result = subprocess.run(options, input=json.dumps(data), text=True, capture_output=True)
             if error:
                 self.assertNotEqual(result.returncode, 0)
@@ -260,6 +281,9 @@ class PulsarSelection(unittest.TestCase):
                     if not target or not name.endswith("-" + target):
                         self.assertEqual(spec["template"], obj["spec"]["template"], (action, name))
                 annotations = rendered["StatefulSet", name]["metadata"].get("annotations") or {}
+                if action and name.endswith("-broker"):
+                    phase = "finished" if action in ("finish", "hold") else "rolling"
+                    self.assertEqual(annotations["milvus.io/pulsar-migration"], phase)
                 obj["metadata"]["annotations"] = dict(owner, **annotations)
                 obj["spec"] = spec
                 obj["status"].update(replicas=count, readyReplicas=count,
@@ -309,30 +333,59 @@ class PulsarSelection(unittest.TestCase):
                 ("broker.replicaCount=2", "Cannot change replicas"),
                 ("bookkeeper.volumes.journal.size=9Gi", "Cannot change storage")]:
             step("prepare", error=message, override=override)
-        step("prepare")
+        changed_external = dict(values.get("externalPulsar", {}), enabled=True, host="other.invalid")
+        step("prepare", error="Pulsar settings changed",
+             values_override={"externalPulsar": changed_external})
+        step("prepare", image_id_type="amd64")
         step("bookies", 2, "Cannot change replicas", "autorecovery.replicaCount=2")
         step("bookies", 0, "partition")
+        step("bookies", 2, "Pulsar settings changed",
+             values_override={"externalPulsar": changed_external})
+        step("bookies", 2, "Pulsar settings changed",
+             values_override={"extraConfigFiles": {"user.yaml": "pulsar:\n  address: other.invalid"}})
+        step("bookies", 2, "Pulsar settings changed",
+             values_override={"streamingNode": {"extraEnv": [{"name": "PULSAR_ADDRESS", "value": "other.invalid"}]}})
+        if external:
+            step("bookies", 2, "Pulsar settings changed",
+                 values_override={"externalPulsar": dict(values["externalPulsar"], enabled=False)})
         for role in ("broker", "zookeeper"):
             step("bookies", 2, "settings changed", f"{role}.resources.requests.cpu=700m")
             step("bookies", 2)
         step("recovery", error="Complete bookie")
-        for fault in ("revision", "digest"):
+        for fault in ("revision", "digest", "source-digest"):
             step("bookies", 1, "Verify owner", fault=fault)
         bookie = next(obj for name, obj in fixture["StatefulSet"].items() if name.endswith("-bookie"))
         bookie["status"]["readyReplicas"] -= 1
         step("bookies", 1, "Wait for")
         bookie["status"]["readyReplicas"] += 1
-        step("bookies", 1)
-        step("bookies", 0)
+        step("bookies", 1, image_id_type="amd64")
+        step("bookies", 0, image_id_type="arm64")
         step("recovery")
         step("brokers")
         step("proxies")
+        proxy = next(obj for name, obj in fixture["StatefulSet"].items() if name.endswith("-proxy"))
+        proxy["metadata"]["generation"] += 1
+        step("finish", error="Wait for")
+        hop = "auto"
+        step("hold", error="Finish the Pulsar migration", override="broker.resources.requests.cpu=700m")
+        step(None, error="Finish the Pulsar migration",
+             values_override={layout: dict(values[layout], enabled=False)})
+        proxy["status"]["observedGeneration"] = proxy["metadata"]["generation"]
+        step("hold", error="Finish the Pulsar migration")
+        hop = "4.0.15"
+        step("finish", image_id_type="arm64-config")
         step("finish")
         hop = "auto"
         step("hold")
         values[layout]["enabled"] = False
         values["pulsarv4"] = {"enabled": True, "upgrade": {"hop": "auto", "step": "hold", "partition": 0}}
+        # Adopt a healthy v3 layout already converted by a chart without the marker.
+        del broker["metadata"]["annotations"]["milvus.io/pulsar-migration"]
+        proxy["status"]["readyReplicas"] -= 1
+        step(None, error="Wait for")
+        proxy["status"]["readyReplicas"] += 1
         step(None)
+        self.assertEqual(broker["metadata"]["annotations"]["milvus.io/pulsar-migration"], "finished")
         step(None)
 
 

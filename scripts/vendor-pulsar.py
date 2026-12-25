@@ -71,7 +71,14 @@ for package, alias in [("pulsarv2-2.7.8", "pulsar"), ("pulsar-3.3.0", "pulsarv3"
                 text = text.replace('(print $.Template.BasePath "/', '("' + prefix + '/')
                 role = dest.name.split("-")[0]
                 if alias == "pulsarv3" and dest.name == "broker-statefulset.yaml":
-                    text = text.replace('kind: StatefulSet\nmetadata:\n', 'kind: StatefulSet\nmetadata:\n  annotations:\n    milvus.io/pulsar-settings: {{ .settingsHash | quote }}\n', 1)
+                    text = text.replace("kind: StatefulSet\nmetadata:\n", """kind: StatefulSet
+metadata:
+  annotations:
+    milvus.io/pulsar-settings: {{ .settingsHash | quote }}
+    {{- with .migrationPhase }}
+    milvus.io/pulsar-migration: {{ . | quote }}
+    {{- end }}
+""", 1)
                 if alias != "pulsar" and role in ("broker", "proxy"):
                     text = text.replace(
                         'echo "OK" > status',

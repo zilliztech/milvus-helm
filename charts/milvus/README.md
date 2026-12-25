@@ -687,10 +687,13 @@ from the write pause. Save expected keys and values outside the cluster.
 
 First perform an ordinary upgrade with the original values and confirm
 that the old version is healthy. This records a settings digest on the
-broker StatefulSet. Keep all source layout settings except the version
-switch unchanged through finish, including on retries. If the digest
-differs mid-migration, restore the original values before retrying. Set `R`, `NS` and `CHART` to the release,
+broker StatefulSet. Keep the source layout settings and the rendered
+Milvus configuration, including external Pulsar and WAL overrides,
+unchanged through finish. The version switches in the command below are
+allowed. If the digest differs mid-migration, restore the original values
+before retrying. Set `R`, `NS` and `CHART` to the release,
 namespace and candidate package. Use this command once per step.
+Use the same chart package from the initial baseline through `hold`.
 
 ```sh
 helm upgrade "$R" "$CHART" -n "$NS" --reset-then-reuse-values \
@@ -713,14 +716,18 @@ original release name and storage layout. Do not switch subchart aliases.
 N is the current replica count of the role being rolled. For three
 bookies, issue three separate upgrades with partitions 2, 1 and 0.
 Check `kubectl rollout status` for the affected StatefulSet and verify
-its Pods, images and revisions after every command. Keep writers paused
+its Pods, images and revisions after every command. The chart recognizes
+the pinned OCI index, its Linux amd64 and arm64 manifests, and their
+configuration digests when the runtime reports them. Keep writers paused
 if any check fails. Resolve the failure before retrying the same step.
 If recovery requires the previous storage format, restore all stores from
 the same checkpoint in isolation and reconcile acknowledged writes before
 cutover. Helm rollback cannot restore persistent data.
 
-After the final proxy rollout run `STEP=finish` with partition 0, then
-`STEP=hold` with `HOP=auto` and partition 0. Verify the original
+After the final proxy rollout run `STEP=finish` with partition 0. This records
+completion on the broker StatefulSet after checking the final rollout.
+Then run `STEP=hold` with `HOP=auto` and partition 0. Ordinary upgrades
+remain blocked between `prepare` and a successful `finish`. Verify the original
 subscription and outstanding messages. After Milvus restarts, reconnect
 with a fresh SDK client and read the original collection using strong
 consistency before writing anything. Check all acknowledged keys, values,

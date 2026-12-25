@@ -2623,6 +2623,9 @@ kind: StatefulSet
 metadata:
   annotations:
     milvus.io/pulsar-settings: {{ .settingsHash | quote }}
+    {{- with .migrationPhase }}
+    milvus.io/pulsar-migration: {{ . | quote }}
+    {{- end }}
   name: "{{ template "embedded.pulsarv3.fullname" . }}-{{ .Values.broker.component }}"
   namespace: {{ template "embedded.pulsarv3.namespace" . }}
   labels:

@@ -11,10 +11,25 @@
       {{- $_ := set (index $ctx.Values $component) "statefulsetUpgrade" (dict "enabled" false) -}}
     {{- end -}}
   {{- end -}}
-  {{/* Freeze the source layout before applying per-step image and partition changes.
-       Hash values rather than live Pod specs, which include API defaults. */}}
+  {{/* Freeze source settings and the actual Milvus ConfigMap (including overrides).
+       The version switches and per-step overrides must leave this digest unchanged. */}}
   {{- if eq $s.layout "pulsarv3" -}}
-    {{- $_ := set $ctx "settingsHash" (omit $ctx.Values "enabled" | mustToJson | sha256sum) -}}
+    {{- $configHash := include (print $.Template.BasePath "/configmap.yaml") $ | sha256sum -}}
+    {{- $walOverrides := ternary (pick .Values.streamingNode "extraEnv" "groups") (pick .Values.standalone "extraEnv") .Values.cluster.enabled -}}
+    {{- $settings := dict "pulsar" (omit $ctx.Values "enabled") "milvusConfig" $configHash "walOverrides" $walOverrides -}}
+    {{- $_ := set $ctx "settingsHash" ($settings | mustToJson | sha256sum) -}}
+    {{- if .Release.IsUpgrade -}}
+      {{- $phase := $s.live.broker.migrationPhase -}}
+      {{- if eq $step "finish" -}}
+        {{- $phase = "finished" -}}
+      {{- else if ne $step "hold" -}}
+        {{- $phase = "rolling" -}}
+      {{- else if and (not $phase) (eq $s.live.broker.image $v4) -}}
+        {{/* The resolver verified the live rollout of this unmarked release. */}}
+        {{- $phase = "finished" -}}
+      {{- end -}}
+      {{- $_ := set $ctx "migrationPhase" $phase -}}
+    {{- end -}}
   {{- end -}}
   {{- range $component := list "broker" "proxy" "bookkeeper" "zookeeper" "autorecovery" -}}
     {{- if and $.Release.IsInstall (not (index $ctx.Values.components $component)) -}}
@@ -65,7 +80,7 @@
     {{- include "milvus.pulsar.validate" (dict "manifest" $manifest "live" $s.live "step" $step) -}}
   {{- end -}}
   {{- if and (ne $step "hold") (ne $s.live.broker.settingsHash $ctx.settingsHash) -}}
-    {{- fail "Pulsar settings changed or baseline missing. Run an ordinary upgrade before migration, then keep the original layout settings throughout every step" -}}
+    {{- fail "Pulsar settings changed or baseline missing. Run an ordinary upgrade before migration, then keep the Pulsar layout settings and Milvus configuration unchanged throughout every step" -}}
   {{- end -}}
   {{- $manifest -}}
 {{- end -}}
