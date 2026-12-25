@@ -164,6 +164,15 @@
 {{- dict "live" $live "layout" $layout "version" $version "route" (ternary "" $layout $other) | toJson -}}
 {{- end -}}
 
+{{- define "milvus.pulsar.proxyAddress" -}}
+{{- $namespace := include (printf "embedded.%s.namespace" .layout) .chart -}}
+{{- $name := include (printf "embedded.%s.fullname" .layout) .chart -}}
+{{- printf "%s-%s" $name .chart.Values.proxy.component -}}
+{{- if ne $namespace .chart.Release.Namespace -}}
+  {{- printf ".%s" $namespace -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "milvus.pulsar.image4" -}}
 apachepulsar/pulsar:4.0.15@sha256:114e7dce01eddd86dd0bbff3f6cabda729be804bbe72952a0aa9458388c6c048
 {{- end -}}

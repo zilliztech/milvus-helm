@@ -104,7 +104,7 @@ mq:
 messageQueue: pulsar
 
 pulsar:
-  address: {{ include "embedded.pulsar.fullname" .Subcharts.pulsar }}-{{ .Values.pulsar.proxy.component }}
+  address: {{ include "milvus.pulsar.proxyAddress" (dict "layout" $route "chart" .Subcharts.pulsar) }}
   port: {{ .Values.pulsar.proxy.ports.pulsar }}
   maxMessageSize: {{ .Values.pulsar.maxMessageSize }}
 
@@ -125,7 +125,7 @@ mq:
 messageQueue: pulsar
 
 pulsar:
-  address: {{ include (printf "embedded.%s.fullname" $route) (index .Subcharts $route) }}-{{ $cfg.proxy.component }}
+  address: {{ include "milvus.pulsar.proxyAddress" (dict "layout" $route "chart" (index .Subcharts $route)) }}
   port: {{ $cfg.proxy.ports.pulsar }}
   maxMessageSize: {{ $cfg.broker.configData.maxMessageSize }}
 {{- end }}

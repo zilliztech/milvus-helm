@@ -661,7 +661,9 @@ ordinary upgrades and any explicit staged migration of that cluster.
 Migration changes only the embedded stack. An external-only release
 cannot add a stack during upgrade.
 Helm reads Pulsar resources in the namespace configured for each subchart,
-which defaults to the release namespace. When no layout matches a disabled
+which defaults to the release namespace. When those namespaces differ,
+Milvus connects to the embedded Proxy using its Service name and namespace.
+When no layout matches a disabled
 or external route, Helm needs permission to list StatefulSets in those
 namespaces and in the release namespace to check for renamed resources.
 Keep positive replica counts for all enabled roles. Ordinary upgrades
