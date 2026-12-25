@@ -63,6 +63,20 @@ class PulsarSelection(unittest.TestCase):
                 for image in images:
                     self.assertIn("apachepulsar/pulsar:" + tag, image)
 
+    def test_embedded_proxy_address(self):
+        release_namespace = "milvus-review"
+        for layout in ("pulsar", "pulsarv3", "pulsarv4"):
+            for namespace in (release_namespace, "pulsar-review"):
+                with self.subTest(layout=layout, namespace=namespace):
+                    result = render("-n", release_namespace, "--set",
+                                    f"{layout}.enabled=true,{layout}.namespace={namespace}")
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    service_name = f"example-{layout}-proxy"
+                    service = self.objects(result.stdout)["Service", service_name]
+                    self.assertEqual(service["metadata"]["namespace"], namespace)
+                    address = service_name if namespace == release_namespace else f"{service_name}.{namespace}"
+                    self.assertRegex(result.stdout, rf"(?m)^ +address: {re.escape(address)}$")
+
     def test_required_components(self):
         for layout in ("pulsar", "pulsarv3", "pulsarv4"):
             for role in ("broker", "proxy", "bookkeeper", "zookeeper", "autorecovery"):
