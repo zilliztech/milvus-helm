@@ -74,6 +74,18 @@
     {{- end -}}
   {{- end -}}
   {{- $_ := set $ctx.Values "milvusV4" $flags -}}
+  {{/* Releases converted by an earlier chart can still have v4 settings in the
+       shared maps. Preserve them on ordinary upgrades of fully migrated releases. */}}
+  {{- if eq $s.layout "pulsarv3" -}}
+    {{- $shared := dict -}}
+    {{- $phase := dig "broker" "migrationPhase" "" $s.live -}}
+    {{- if and (or (eq $step "hold") (eq $phase "finished")) (eq (dig "broker" "image" "" $s.live) $v4) -}}
+      {{- range $role := list "bookie" "broker" "proxy" -}}
+        {{- $_ := set $shared $role (dig $role "usesV4SharedConfig" false $s.live) -}}
+      {{- end -}}
+    {{- end -}}
+    {{- $_ := set $ctx.Values "milvusSharedV4" $shared -}}
+  {{- end -}}
   {{- if $flags.broker }}{{ $_ := set $ctx.Values.pulsar_metadata "image" $ctx.Values.images.broker }}{{ end -}}
   {{- $manifest := include (printf "embedded.%s.render" $s.layout) $ctx -}}
   {{- if .Release.IsUpgrade -}}

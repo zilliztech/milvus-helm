@@ -26,6 +26,8 @@ IMAGE_IDS = {
         "sha256:b5a68451d9dc4fdf16e3401da08d95813a2aa2215880d3f5e4fb4ced8c738991",
     ),
 }
+V3_STATS_PROVIDER = "org.apache.bookkeeper.stats.prometheus.PrometheusMetricsProvider"
+V4_STATS_PROVIDER = "org.apache.pulsar.metrics.prometheus.bookkeeper.PrometheusMetricsProvider"
 
 
 def render(*options):
@@ -174,7 +176,7 @@ class PulsarSelection(unittest.TestCase):
                  "meta.helm.sh/release-namespace": "default"}
         fixture = {kind: {} for kind in ("StatefulSet", "Service", "ConfigMap", "Pod")}
         source = "apachepulsar/pulsar:" + ("2.9.5" if major == 2 else "3.0.7")
-        values = {layout: {"broker": {"replicaCount": 1}, "proxy": {"replicaCount": 1},
+        values = {layout: {"broker": {"replicaCount": 1}, "proxy": {"replicaCount": 2},
                            "zookeeper": {"replicaCount": 1}}}
         if not recovery:
             values[layout]["components"] = {"autorecovery": False}
@@ -204,6 +206,13 @@ class PulsarSelection(unittest.TestCase):
                 obj["status"] = {"observedGeneration": 1, "replicas": replicas,
                                  "readyReplicas": replicas, "updatedReplicas": replicas}
         self.assertEqual(len(fixture["StatefulSet"]), 5 if recovery else 4)
+        initial_templates = {name: obj["spec"]["template"] for name, obj in fixture["StatefulSet"].items()}
+        compatibility_keys = {
+            "bookie": ("statsProviderClass", V3_STATS_PROVIDER, V4_STATS_PROVIDER),
+            "recovery": ("statsProviderClass", V3_STATS_PROVIDER, V4_STATS_PROVIDER),
+            "broker": ("statusFilePath", "/pulsar/status", "/pulsar/logs/status"),
+            "proxy": ("statusFilePath", "/pulsar/status", "/pulsar/logs/status"),
+        }
 
         def step(action, partition=0, error=None, override=None, fault=None,
                  values_override=None, image_id_type="index"):
@@ -263,8 +272,8 @@ class PulsarSelection(unittest.TestCase):
                 if action in (None, "prepare"):
                     self.assertEqual(image, obj["spec"]["template"]["spec"]["containers"][0]["image"])
                     expected = 0 if action and name.endswith("-recovery") else obj["spec"]["replicas"]
-                    if override == "broker.replicaCount=1" and name.endswith("-broker"):
-                        expected = 1
+                    if (override or "").startswith("broker.replicaCount=") and name.endswith("-broker"):
+                        expected = int(override.split(",")[0].split("=")[1])
                     if name.endswith("-recovery") and (override or "").startswith("autorecovery.replicaCount="):
                         expected = int(override.split("=")[1])
                     self.assertEqual(count, expected)
@@ -280,6 +289,22 @@ class PulsarSelection(unittest.TestCase):
                               "brokers": "broker", "proxies": "proxy"}.get(action)
                     if not target or not name.endswith("-" + target):
                         self.assertEqual(spec["template"], obj["spec"]["template"], (action, name))
+                    role = name.rsplit("-", 1)[-1]
+                    if role in compatibility_keys:
+                        key, old_value, new_value = compatibility_keys[role]
+                        container = spec["template"]["spec"]["containers"][0]
+                        config = next(ref["configMapRef"]["name"] for ref in container["envFrom"]
+                                      if "configMapRef" in ref)
+                        # A recreated old ordinal resolves the current data at its old reference.
+                        self.assertEqual(rendered["ConfigMap", config]["data"][key],
+                                         old_value, (action, name))
+                        if ":4.0.15@" in image:
+                            command_text = container["args"][0]
+                            self.assertIn(f"export PULSAR_PREFIX_{key}={new_value}", command_text)
+                        if ordinal:
+                            old = initial_templates[name]["spec"]["containers"][0]
+                            self.assertIn({"configMapRef": {"name": config}}, old["envFrom"])
+                            self.assertNotIn(f"export PULSAR_PREFIX_{key}=", old["args"][0])
                 annotations = rendered["StatefulSet", name]["metadata"].get("annotations") or {}
                 if action and name.endswith("-broker"):
                     phase = "finished" if action in ("finish", "hold") else "rolling"
@@ -288,6 +313,8 @@ class PulsarSelection(unittest.TestCase):
                 obj["spec"] = spec
                 obj["status"].update(replicas=count, readyReplicas=count,
                                      updatedReplicas=count - ordinal)
+            for name in fixture["ConfigMap"]:
+                fixture["ConfigMap"][name]["data"] = rendered["ConfigMap", name]["data"]
 
         step(None)
         step(None)
@@ -323,6 +350,9 @@ class PulsarSelection(unittest.TestCase):
         step(None)
         if major != 3:
             return
+        # Keep two replicas to exercise a mixed-version broker partition.
+        step(None, override="broker.replicaCount=2")
+        values[layout]["broker"]["replicaCount"] = 2
         hop = "4.0.15"
         step("finish", error="Finish requires")
         step("bookies", 2, "autorecovery")
@@ -330,7 +360,7 @@ class PulsarSelection(unittest.TestCase):
                 ("images.broker.tag=4.0.15", "Conflicting migration image"),
                 ("images.proxy.repository=other", "Conflicting migration image"),
                 ("components.broker=false", "Cannot remove"),
-                ("broker.replicaCount=2", "Cannot change replicas"),
+                ("broker.replicaCount=3", "Cannot change replicas"),
                 ("bookkeeper.volumes.journal.size=9Gi", "Cannot change storage")]:
             step("prepare", error=message, override=override)
         changed_external = dict(values.get("externalPulsar", {}), enabled=True, host="other.invalid")
@@ -361,7 +391,9 @@ class PulsarSelection(unittest.TestCase):
         step("bookies", 1, image_id_type="amd64")
         step("bookies", 0, image_id_type="arm64")
         step("recovery")
+        step("brokers", 1)
         step("brokers")
+        step("proxies", 1)
         step("proxies")
         proxy = next(obj for name, obj in fixture["StatefulSet"].items() if name.endswith("-proxy"))
         proxy["metadata"]["generation"] += 1
@@ -387,6 +419,18 @@ class PulsarSelection(unittest.TestCase):
         step(None)
         self.assertEqual(broker["metadata"]["annotations"]["milvus.io/pulsar-migration"], "finished")
         step(None)
+        # Earlier candidates had already switched the shared configs in migrated releases.
+        for name, cm in fixture["ConfigMap"].items():
+            role = name.rsplit("-", 1)[-1]
+            if role in compatibility_keys:
+                key, _, new_value = compatibility_keys[role]
+                cm["data"][key] = new_value
+        step(None)
+        for name, cm in fixture["ConfigMap"].items():
+            role = name.rsplit("-", 1)[-1]
+            if role in compatibility_keys:
+                key, _, new_value = compatibility_keys[role]
+                self.assertEqual(cm["data"][key], new_value)
 
 
 if __name__ == "__main__":
