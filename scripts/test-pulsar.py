@@ -167,6 +167,9 @@ class PulsarSelection(unittest.TestCase):
         switch = "pulsarv4" if major == 4 else layout
         initial = subprocess.check_output(command + ["--set", switch + ".enabled=true"],
                                           input=json.dumps(values), text=True)
+        if major == 3 and not external:
+            # Exercise saved explicit values as well as implicit historical defaults.
+            values[layout]["enabled"] = True
         # Historical installs could own a stack while routing to external Pulsar.
         if external:
             values["externalPulsar"] = {"enabled": True, "host": "outside", "port": 6657,
@@ -184,22 +187,34 @@ class PulsarSelection(unittest.TestCase):
                                  "readyReplicas": replicas, "updatedReplicas": replicas}
         self.assertEqual(len(fixture["StatefulSet"]), 5 if recovery else 4)
 
-        def step(action, partition=0, error=None, override=None):
+        def step(action, partition=0, error=None, override=None, fault=None):
             for name, obj in fixture["StatefulSet"].items():
                 image = obj["spec"]["template"]["spec"]["containers"][0]["image"]
-                digest = ("9bcbad78a65a09b3fe5d3acd158574ad0eda4531cc8c49db16760a2ed1364070"
-                          if ":2." in image else "9c9947de139d4dd6c39fab55fac441ba431fc9d742eadc7833d5dcd6d1291720")
+                boundary = obj["spec"]["updateStrategy"].get("rollingUpdate", {}).get("partition", 0)
+                obj["status"].update(currentRevision="old", updateRevision="new")
                 for i in range(obj["spec"]["replicas"]):
-                    fixture["Pod"][f"{name}-{i}"] = {
-                        "metadata": {"ownerReferences": [{"uid": name}]},
+                    updated = i >= boundary
+                    digest = "sha256:9c9947de139d4dd6c39fab55fac441ba431fc9d742eadc7833d5dcd6d1291720"
+                    if updated and "@sha256:" in image:
+                        digest = image.split("@")[1]
+                    pod = {
+                        "metadata": {"ownerReferences": [{"uid": name, "controller": True}],
+                                     "labels": {"controller-revision-hash": "new" if updated else "old"}},
                         "status": {"containerStatuses": [
-                            {"name": name, "ready": True, "imageID": "sha256:" + digest}]},
+                            {"name": name, "ready": True, "imageID": digest}]},
                     }
+                    if name.endswith("-bookie") and i == 2:
+                        if fault == "revision":
+                            pod["metadata"]["labels"]["controller-revision-hash"] = "old"
+                        if fault == "digest":
+                            pod["status"]["containerStatuses"][0]["imageID"] = "wrong"
+                    fixture["Pod"][f"{name}-{i}"] = pod
             options = [*command, "--is-upgrade"]
             if override:
                 options += ["--set", layout + "." + override]
             data = dict(values, fixture=fixture)
             if action:
+                data[layout] = dict(values[layout], enabled=False)
                 data["pulsarv4"] = {"enabled": True, "upgrade": {
                     "hop": hop, "step": action, "partition": partition}}
             result = subprocess.run(options, input=json.dumps(data), text=True, capture_output=True)
@@ -253,8 +268,9 @@ class PulsarSelection(unittest.TestCase):
         step(None)
         step(None)
         if not recovery:
-            hop = "3.0.7" if major == 2 else "4.0.15"
-            step("prepare", error="Migration requires AutoRecovery")
+            if major == 3:
+                hop = "4.0.15"
+                step("prepare", error="Migration requires AutoRecovery")
             step(None, error="incomplete Pulsar layout", override="components.autorecovery=true")
             return
         step(None, override="autorecovery.replicaCount=2")
@@ -265,7 +281,11 @@ class PulsarSelection(unittest.TestCase):
             return
         for route in ("pulsar.enabled=false,pulsarv3.enabled=false",
                       "externalPulsar.enabled=true,externalPulsar.host=outside"):
-            step(None, error="Cannot discard", override="fullnameOverride=changed," + route)
+            # An explicit embedded selection with a changed name fails before the
+            # ownership fallback used by implicit or disabled layouts.
+            explicit = values[layout].get("enabled") and route.startswith("externalPulsar")
+            message = "Cannot install embedded Pulsar" if explicit else "Cannot discard"
+            step(None, error=message, override="fullnameOverride=changed," + route)
             step(None, override="broker.replicaCount=1," + route)
         if custom:
             return
@@ -277,33 +297,43 @@ class PulsarSelection(unittest.TestCase):
         broker["status"].update(replicas=0, readyReplicas=0, updatedReplicas=0)
         step(None, override="broker.replicaCount=1")
         step(None)
-        if major == 4:
+        if major != 3:
             return
-        for hop in (["3.0.7", "4.0.15"] if major == 2 else ["4.0.15"]):
-            step("finish", error="Finish requires")
-            step("bookies", 2, "autorecovery")
-            for override, message in [
-                    ("images.broker.tag=4.0.15", "Conflicting migration image"),
-                    ("images.proxy.repository=other", "Conflicting migration image"),
-                    ("components.broker=false", "Cannot remove"),
-                    ("broker.replicaCount=2", "Cannot change replicas"),
-                    ("bookkeeper.volumes.journal.size=9Gi", "Cannot change storage")]:
-                step("prepare", error=message, override=override)
-            step("prepare")
-            step("bookies", 2, "Cannot change replicas", "autorecovery.replicaCount=2")
-            step("bookies", 0, "partition")
-            for role in ("broker", "zookeeper"):
-                step("bookies", 2, "settings changed", f"{role}.resources.requests.cpu=700m")
-                step("bookies", 2)
-            step("recovery", error="Complete bookie")
-            step("bookies", 1)
-            step("bookies", 0)
-            step("recovery")
-            step("brokers")
-            step("proxies")
+        hop = "4.0.15"
+        step("finish", error="Finish requires")
+        step("bookies", 2, "autorecovery")
+        for override, message in [
+                ("images.broker.tag=4.0.15", "Conflicting migration image"),
+                ("images.proxy.repository=other", "Conflicting migration image"),
+                ("components.broker=false", "Cannot remove"),
+                ("broker.replicaCount=2", "Cannot change replicas"),
+                ("bookkeeper.volumes.journal.size=9Gi", "Cannot change storage")]:
+            step("prepare", error=message, override=override)
+        step("prepare")
+        step("bookies", 2, "Cannot change replicas", "autorecovery.replicaCount=2")
+        step("bookies", 0, "partition")
+        for role in ("broker", "zookeeper"):
+            step("bookies", 2, "settings changed", f"{role}.resources.requests.cpu=700m")
+            step("bookies", 2)
+        step("recovery", error="Complete bookie")
+        for fault in ("revision", "digest"):
+            step("bookies", 1, "Verify owner", fault=fault)
+        bookie = next(obj for name, obj in fixture["StatefulSet"].items() if name.endswith("-bookie"))
+        bookie["status"]["readyReplicas"] -= 1
+        step("bookies", 1, "Wait for")
+        bookie["status"]["readyReplicas"] += 1
+        step("bookies", 1)
+        step("bookies", 0)
+        step("recovery")
+        step("brokers")
+        step("proxies")
         step("finish")
         hop = "auto"
         step("hold")
+        values[layout]["enabled"] = False
+        values["pulsarv4"] = {"enabled": True, "upgrade": {"hop": "auto", "step": "hold", "partition": 0}}
+        step(None)
+        step(None)
 
 
 if __name__ == "__main__":

@@ -70,9 +70,9 @@ for package, alias in [("pulsarv2-2.7.8", "pulsar"), ("pulsar-3.3.0", "pulsarv3"
                               rf'\1{prefix}.\2', text)
                 text = text.replace('(print $.Template.BasePath "/', '("' + prefix + '/')
                 role = dest.name.split("-")[0]
-                if legacy and dest.name == "broker-statefulset.yaml":
+                if alias == "pulsarv3" and dest.name == "broker-statefulset.yaml":
                     text = text.replace('kind: StatefulSet\nmetadata:\n', 'kind: StatefulSet\nmetadata:\n  annotations:\n    milvus.io/pulsar-settings: {{ .settingsHash | quote }}\n', 1)
-                if role in ("broker", "proxy"):
+                if alias != "pulsar" and role in ("broker", "proxy"):
                     text = text.replace(
                         'echo "OK" > status',
                         'echo "OK" > {{ if .Values.milvusV4.' + role + ' }}"/pulsar/logs/status"{{ else }}status{{ end }}',
@@ -85,19 +85,11 @@ for package, alias in [("pulsarv2-2.7.8", "pulsar"), ("pulsar-3.3.0", "pulsarv3"
     rollingUpdate:
       partition: {{ . }}
 {{- end }}""" % role)
-                if alias == "pulsar" and dest.name == "bookkeeper-statefulset.yaml":
-                    # Reconcile old root-owned data before starting the non-root image.
-                    text = text.replace("    spec:\n", """    spec:
-      {{- if .Values.milvusLegacyBookieUpgrade }}
-      securityContext:
-        fsGroup: 0
-        fsGroupChangePolicy: Always
-      {{- end }}
-""", 1)
-                text = text.replace(
-                    'org.apache.bookkeeper.stats.prometheus.PrometheusMetricsProvider',
-                    '{{ if .Values.milvusV4.bookie }}org.apache.pulsar.metrics.prometheus.bookkeeper.PrometheusMetricsProvider{{ else }}org.apache.bookkeeper.stats.prometheus.PrometheusMetricsProvider{{ end }}',
-                )
+                if alias != "pulsar":
+                    text = text.replace(
+                        'org.apache.bookkeeper.stats.prometheus.PrometheusMetricsProvider',
+                        '{{ if .Values.milvusV4.bookie }}org.apache.pulsar.metrics.prometheus.bookkeeper.PrometheusMetricsProvider{{ else }}org.apache.bookkeeper.stats.prometheus.PrometheusMetricsProvider{{ end }}',
+                    )
                 if not dest.name.startswith("_"):
                     key = prefix + "/" + rel[len("templates/"):]
                     entries.append(key)
