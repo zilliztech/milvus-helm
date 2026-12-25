@@ -81,18 +81,27 @@
         {{- end -}}
         {{- $status := default dict $sts.status -}}
         {{- $ready := and (eq (int $status.observedGeneration) (int $sts.metadata.generation)) (eq (int $status.readyReplicas) $n) (eq (int $status.replicas) $n) (eq (int $status.updatedReplicas) (int (sub $n $part))) -}}
-        {{- if and (eq $step "prepare") (ne $role "zookeeper") -}}
-          {{- $digest := ternary "9bcbad78a65a09b3fe5d3acd158574ad0eda4531cc8c49db16760a2ed1364070" "9c9947de139d4dd6c39fab55fac441ba431fc9d742eadc7833d5dcd6d1291720" (eq $upgrade.hop "3.0.7") -}}
+        {{- if and (ne $step "hold") (eq $key "pulsarv3") -}}
+          {{- if not $ready }}{{ fail (printf "Wait for %s rollout" $name) }}{{ end -}}
+          {{- $v4 := include "milvus.pulsar.image4" $ -}}
           {{- range $i := until $n -}}
             {{- $podName := printf "%s-%d" $name $i -}}
             {{- $pod := lookup "v1" "Pod" $.Release.Namespace $podName -}}
+            {{- $updated := ge $i $part -}}
+            {{- $revision := ternary $status.updateRevision $status.currentRevision $updated -}}
+            {{- $digest := "sha256:9c9947de139d4dd6c39fab55fac441ba431fc9d742eadc7833d5dcd6d1291720" -}}
+            {{- if and $updated (eq $img $v4) }}{{ $digest = last (splitList "@" $v4) }}{{ end -}}
             {{- $verified := false -}}
-            {{- if and $pod $pod.metadata.ownerReferences (eq (first $pod.metadata.ownerReferences).uid $sts.metadata.uid) -}}
-              {{- range $pod.status.containerStatuses -}}
-                {{- if and .ready (eq .name $name) (hasSuffix (printf "sha256:%s" $digest) .imageID) }}{{ $verified = true }}{{ end -}}
+            {{- if and $pod (not $pod.metadata.deletionTimestamp) $revision (eq (index (default dict $pod.metadata.labels) "controller-revision-hash") $revision) -}}
+              {{- range $owner := $pod.metadata.ownerReferences -}}
+                {{- if and $owner.controller (eq $owner.uid $sts.metadata.uid) -}}
+                  {{- range $pod.status.containerStatuses -}}
+                    {{- if and .ready (eq .name $name) (hasSuffix $digest .imageID) }}{{ $verified = true }}{{ end -}}
+                  {{- end -}}
+                {{- end -}}
               {{- end -}}
             {{- end -}}
-            {{- if not $verified }}{{ fail (printf "Verify owner, readiness and source digest for %s before migration" $podName) }}{{ end -}}
+            {{- if not $verified }}{{ fail (printf "Verify owner, readiness, revision and image digest for %s before advancing" $podName) }}{{ end -}}
           {{- end -}}
         {{- end -}}
         {{- $storage := include "milvus.pulsar.storage" $sts -}}
@@ -137,8 +146,4 @@
 
 {{- define "milvus.pulsar.image4" -}}
 apachepulsar/pulsar:4.0.15@sha256:114e7dce01eddd86dd0bbff3f6cabda729be804bbe72952a0aa9458388c6c048
-{{- end -}}
-
-{{- define "milvus.pulsar.image3" -}}
-apachepulsar/pulsar:3.0.7@sha256:9c9947de139d4dd6c39fab55fac441ba431fc9d742eadc7833d5dcd6d1291720
 {{- end -}}
