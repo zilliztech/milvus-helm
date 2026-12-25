@@ -130,10 +130,12 @@ class PulsarSelection(unittest.TestCase):
             shutil.copytree(CHART, chart)
             helper = chart / "templates/_pulsar.tpl"
             helper.write_text(re.sub(
-                r'lookup "\S+" "(\w+)" \$\.Release.Namespace (\$\w+)',
-                r'index $.Values.fixture "\1" \2', helper.read_text().replace(
-                    'lookup "apps/v1" "StatefulSet" $.Release.Namespace ""',
-                    'dict "items" (values $.Values.fixture.StatefulSet)')))
+                r'lookup "\S+" "(\w+)" (\$[\w.]+) (\$\w+|"")',
+                lambda match: (
+                    f'dict "items" (values (default dict (index $.Values.fixture "{match[1]}" {match[2]})))'
+                    if match[3] == '""' else
+                    f'index (default dict (index $.Values.fixture "{match[1]}" {match[2]})) {match[3]}'
+                ), helper.read_text()))
             self.check_no_embedded(chart)
             for major in (2, 3):
                 self.exercise_hops(chart, major, recovery=False)
@@ -142,24 +144,28 @@ class PulsarSelection(unittest.TestCase):
                 self.exercise_hops(chart, major)
                 self.exercise_hops(chart, major, release="demo-pulsarv3")
                 self.exercise_hops(chart, major, custom=True)
+            for enabled in (False, True):
+                self.exercise_hops(chart, 3, external=True, namespace="pulsar-storage",
+                                   explicit_external=enabled)
 
     def check_no_embedded(self, chart):
-        fixture = {kind: {} for kind in ("StatefulSet", "Service", "ConfigMap")}
         for route in ("pulsar.enabled=false,pulsarv3.enabled=false",
                       "externalPulsar.enabled=true,externalPulsar.host=outside"):
-            for other in (False, True):
-                if other:
-                    fixture["StatefulSet"]["another-broker"] = {"metadata": {
-                        "labels": {"chart": "pulsarv3-4.5.0", "release": "another"},
-                        "annotations": {"meta.helm.sh/release-name": "another",
-                                        "meta.helm.sh/release-namespace": "default"}}}
+            for other_namespace in (None, "default", "pulsar-storage"):
+                fixture = {kind: {} for kind in ("StatefulSet", "Service", "ConfigMap")}
+                if other_namespace:
+                    other_release = "another" if other_namespace == "default" else "example"
+                    fixture["StatefulSet"][other_namespace] = {"another-broker": {"metadata": {
+                        "labels": {"chart": "pulsarv3-4.5.0", "release": other_release},
+                        "annotations": {"meta.helm.sh/release-name": other_release,
+                                        "meta.helm.sh/release-namespace": other_namespace}}}}
                 result = subprocess.run(
                     ["helm", "template", "example", str(chart), "--is-upgrade",
-                     "--set", route, "-f", "-"], input=json.dumps({"fixture": fixture}),
+                     "--set", route + ",pulsarv3.namespace=pulsar-storage", "-f", "-"],
+                    input=json.dumps({"fixture": fixture}),
                     text=True, capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertNotIn("apachepulsar/pulsar:", result.stdout)
-                fixture["StatefulSet"].clear()
 
     @staticmethod
     def objects(manifest):
@@ -170,7 +176,8 @@ class PulsarSelection(unittest.TestCase):
         return {(d["kind"], d["metadata"]["name"]): d for d in docs
                 if d["kind"] != "Job" and not (d["metadata"].get("annotations") or {}).get("helm.sh/hook")}
 
-    def exercise_hops(self, chart, major, release="example", custom=False, recovery=True, external=False):
+    def exercise_hops(self, chart, major, release="example", custom=False, recovery=True, external=False,
+                      namespace="default", explicit_external=False):
         layout = "pulsar" if major == 2 else f"pulsarv{major}"
         owner = {"meta.helm.sh/release-name": release,
                  "meta.helm.sh/release-namespace": "default"}
@@ -178,6 +185,8 @@ class PulsarSelection(unittest.TestCase):
         source = "apachepulsar/pulsar:" + ("2.9.5" if major == 2 else "3.0.7")
         values = {layout: {"broker": {"replicaCount": 1}, "proxy": {"replicaCount": 2},
                            "zookeeper": {"replicaCount": 1}}}
+        if namespace != "default":
+            values[layout]["namespace"] = namespace
         if not recovery:
             values[layout]["components"] = {"autorecovery": False}
         if custom:
@@ -187,7 +196,7 @@ class PulsarSelection(unittest.TestCase):
         switch = "pulsarv4" if major == 4 else layout
         initial = subprocess.check_output(command + ["--set", switch + ".enabled=true"],
                                           input=json.dumps(values), text=True)
-        if major == 3 and not external:
+        if major == 3 and (not external or explicit_external):
             # Exercise saved explicit values as well as implicit historical defaults.
             values[layout]["enabled"] = True
         # Historical installs could own a stack while routing to external Pulsar.
@@ -206,6 +215,8 @@ class PulsarSelection(unittest.TestCase):
                 obj["status"] = {"observedGeneration": 1, "replicas": replicas,
                                  "readyReplicas": replicas, "updatedReplicas": replicas}
         self.assertEqual(len(fixture["StatefulSet"]), 5 if recovery else 4)
+        resource_locations = {key: obj["metadata"].get("namespace", "default")
+                              for key, obj in objects.items()}
         initial_templates = {name: obj["spec"]["template"] for name, obj in fixture["StatefulSet"].items()}
         compatibility_keys = {
             "bookie": ("statsProviderClass", V3_STATS_PROVIDER, V4_STATS_PROVIDER),
@@ -241,7 +252,7 @@ class PulsarSelection(unittest.TestCase):
             options = [*command, "--is-upgrade"]
             if override:
                 options += ["--set", layout + "." + override]
-            data = dict(values, fixture=fixture)
+            data = dict(values, fixture={kind: {namespace: resources} for kind, resources in fixture.items()})
             if action:
                 data[layout] = dict(values[layout], enabled=False)
                 data["pulsarv4"] = {"enabled": True, "upgrade": {
@@ -259,9 +270,11 @@ class PulsarSelection(unittest.TestCase):
                               "authPlugin: examplePlugin", "authParams: exampleParams"):
                     self.assertIn(field, result.stdout)
             rendered = self.objects(result.stdout)
-            self.assertEqual(set(objects), set(rendered))
+            self.assertEqual({key: obj["metadata"].get("namespace", "default")
+                              for key, obj in rendered.items()}, resource_locations)
             for name, obj in fixture["StatefulSet"].items():
                 spec = rendered["StatefulSet", name]["spec"]
+                self.assertEqual(spec.get("volumeClaimTemplates"), obj["spec"].get("volumeClaimTemplates"))
                 self.assertEqual(rendered["StatefulSet", name]["metadata"]["labels"]["chart"],
                                  obj["metadata"]["labels"]["chart"])
                 self.assertEqual(spec["serviceName"], obj["spec"]["serviceName"])

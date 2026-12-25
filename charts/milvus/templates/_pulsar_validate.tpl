@@ -19,13 +19,15 @@
 {{- range regexSplit "(?m)^---[ \\t]*$" .manifest -1 -}}
   {{- $obj := fromYaml . -}}
   {{- if $obj.kind -}}
-    {{- $_ := set $objects (printf "%s/%s" $obj.kind $obj.metadata.name) $obj -}}
+    {{- $namespace := default $.namespace $obj.metadata.namespace -}}
+    {{- $_ := set $objects (printf "%s/%s/%s" $obj.kind $namespace $obj.metadata.name) $obj -}}
   {{- end -}}
 {{- end -}}
 {{- range $role, $state := .live -}}
   {{- $name := $state.name -}}
-  {{- $sts := index $objects (printf "StatefulSet/%s" $name) -}}
-  {{- if or (not $sts) (not (hasKey $objects (printf "ConfigMap/%s" $name))) (and $state.service (not (hasKey $objects (printf "Service/%s" $name)))) -}}
+  {{- $key := printf "%s/%s" $state.namespace $name -}}
+  {{- $sts := index $objects (printf "StatefulSet/%s" $key) -}}
+  {{- if or (not $sts) (not (hasKey $objects (printf "ConfigMap/%s" $key))) (and $state.service (not (hasKey $objects (printf "Service/%s" $key)))) -}}
     {{- fail (printf "Cannot remove existing Pulsar resources for %s" $name) -}}
   {{- end -}}
   {{- if ne $sts.spec.serviceName $state.serviceName }}{{ fail (printf "Cannot change governing Service for %s" $name) }}{{ end -}}

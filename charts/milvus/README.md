@@ -651,7 +651,7 @@ migration. Only the target switch and migration steps use `pulsarv4`.
 | 2.9.5 | `--set pulsar.enabled=true,pulsarv3.enabled=false` |
 
 Ordinary upgrades preserve the detected layout and major version. Keep
-the original release overrides, including custom names, replica counts and
+the original release overrides, including custom names, namespaces, replica counts and
 external MQ settings. The chart reads the release's StatefulSets, Services
 and ConfigMaps. Migration also requires read access to Pods. For an upgrade
 preview, use Helm 3.14+ with `--dry-run=server`. Offline rendering cannot
@@ -660,8 +660,10 @@ still own an embedded cluster. Keep the external settings throughout
 ordinary upgrades and any explicit staged migration of that cluster.
 Migration changes only the embedded stack. An external-only release
 cannot add a stack during upgrade.
-When no layout matches a disabled or external route, Helm needs permission
-to list StatefulSets in the release namespace to check for renamed resources.
+Helm reads Pulsar resources in the namespace configured for each subchart,
+which defaults to the release namespace. When no layout matches a disabled
+or external route, Helm needs permission to list StatefulSets in those
+namespaces and in the release namespace to check for renamed resources.
 Keep positive replica counts for all enabled roles. Ordinary upgrades
 honor changes to `autorecovery.replicaCount` and preserve installations
 with `components.autorecovery=false` and no AutoRecovery resources.
