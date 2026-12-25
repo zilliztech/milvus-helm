@@ -638,8 +638,9 @@ chart and configuration section.
 The 4.8.0 subchart requires Kubernetes 1.25+. Its upstream appVersion is
 5.0.0. Milvus pins the Pulsar image to 4.0.15 by digest and disables the
 StatefulSet replacement hooks. New broker and ZooKeeper StatefulSets use
-headless governing Services. Existing 2.x and 3.x installations keep their
-own subchart, names, Services and storage throughout a staged image upgrade.
+headless governing Services. Ordinary upgrades preserve existing 2.x and
+3.x installations. Rolling upgrades from 3.x retain the original subchart,
+names, Services and storage.
 Continue using the original layout's settings for replicas and volumes after
 migration. Only the target switch and migration steps use `pulsarv4`.
 
@@ -668,16 +669,21 @@ Staged migration requires AutoRecovery and controls its replica count
 until the migration finishes. Restore a previously scaled-down broker by setting
 its replica count to a positive value in an ordinary upgrade.
 
-#### Staged migration of an existing release
+#### Rolling upgrade from Pulsar 3.0.7 to 4.0.15
+
+For Pulsar 2.x, follow the [existing offline upgrade to 3.x](https://milvus.io/docs/upgrade-pulsar-v3.md#Stop-Milvus-and-delete-Pulsar-V2)
+first. Verify service recovery and existing data on 3.x. Direct 2.x to
+4.x upgrades are unsupported. The following steps require the `pulsarv3`
+layout and a healthy AutoRecovery StatefulSet.
 
 Use a maintenance window. Test the procedure on a restored copy first.
 Verify the source image digests, all replicas, BookKeeper ledger health,
 subscription cursors and backlog. Stop writers, record the acknowledged
 IDs and take a consistent backup of ZooKeeper, BookKeeper, etcd and object
 storage. Check that the backup can be restored before starting. Keep
-ZooKeeper on its original image throughout. The 2.9.5 source needs amd64
-nodes. Its BookKeeper volumes must support Kubernetes fsGroup ownership
-changes for the non-root image.
+ZooKeeper on its original image throughout. Service interruptions are
+possible, especially with a single proxy. Measure downtime separately
+from the write pause. Save expected keys and values outside the cluster.
 
 First perform an ordinary upgrade with the original values and confirm
 that the old version is healthy. This records a settings digest on the
@@ -693,8 +699,7 @@ helm upgrade "$R" "$CHART" -n "$NS" --reset-then-reuse-values \
   --set "pulsarv4.upgrade.partition=$PARTITION"
 ```
 
-For 2.9.5, run the following sequence with `HOP=3.0.7` first. For both
-paths, run it with `HOP=4.0.15` from a healthy 3.0.7 cluster. Retain the
+Run the following sequence with `HOP=4.0.15` from a healthy 3.0.7 cluster. Retain the
 original release name and storage layout. Do not switch subchart aliases.
 
 | STEP | PARTITION | Check before proceeding |
@@ -715,8 +720,13 @@ the same checkpoint in isolation and reconcile acknowledged writes before
 cutover. Helm rollback cannot restore persistent data.
 
 After the final proxy rollout run `STEP=finish` with partition 0, then
-`STEP=hold` with `HOP=auto` and partition 0. Repeat an ordinary upgrade,
-verify broker routing, search, writes and backlog, then resume clients.
+`STEP=hold` with `HOP=auto` and partition 0. Verify the original
+subscription and outstanding messages. After Milvus restarts, reconnect
+with a fresh SDK client and read the original collection using strong
+consistency before writing anything. Check all acknowledged keys, values,
+updates and deletes without reimporting data. Test new writes on separate
+keys and repeat an ordinary upgrade twice, checking the original batch,
+search results and 4.x routing each time before resuming clients.
 
 The two original archives are checked in unchanged. Helm resolves dependency
 conditions before it can inspect the running release. To defer selection,

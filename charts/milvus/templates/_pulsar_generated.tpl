@@ -161,7 +161,7 @@ zkLedgersRootPath: "{{ .Values.metadataPrefix }}/ledgers"
 httpServerEnabled: "true"
 httpServerPort: "{{ .Values.bookkeeper.ports.http }}"
 # config the stats provider
-statsProviderClass: {{ if .Values.milvusV4.bookie }}org.apache.pulsar.metrics.prometheus.bookkeeper.PrometheusMetricsProvider{{ else }}org.apache.bookkeeper.stats.prometheus.PrometheusMetricsProvider{{ end }}
+statsProviderClass: org.apache.bookkeeper.stats.prometheus.PrometheusMetricsProvider
 # use hostname as the bookie id
 useHostNameAsBookieID: "true"
 {{- end }}
@@ -1298,11 +1298,6 @@ spec:
 {{ toYaml . | indent 8 }}
 {{- end }}
     spec:
-      {{- if .Values.milvusLegacyBookieUpgrade }}
-      securityContext:
-        fsGroup: 0
-        fsGroupChangePolicy: Always
-      {{- end }}
     {{- if .Values.bookkeeper.nodeSelector }}
       nodeSelector:
 {{ toYaml .Values.bookkeeper.nodeSelector | indent 8 }}
@@ -1710,7 +1705,7 @@ data:
   exposeTopicLevelMetricsInPrometheus: "true"
   numHttpServerThreads: "8"
   zooKeeperSessionTimeoutMillis: "30000"
-  statusFilePath: "{{ template "embedded.pulsar.home" . }}/{{ if .Values.milvusV4.broker }}logs/{{ end }}status"
+  statusFilePath: "{{ template "embedded.pulsar.home" . }}/status"
 
   # Function Worker Settings
   # function worker configuration
@@ -2143,8 +2138,6 @@ spec:
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
-  annotations:
-    milvus.io/pulsar-settings: {{ .settingsHash | quote }}
   name: "{{ template "embedded.pulsar.fullname" . }}-{{ .Values.broker.component }}"
   namespace: {{ template "embedded.pulsar.namespace" . }}
   labels:
@@ -2159,10 +2152,6 @@ spec:
       component: {{ .Values.broker.component }}
   updateStrategy:
     type: RollingUpdate
-{{- with .Values.broker.migrationPartition }}
-    rollingUpdate:
-      partition: {{ . }}
-{{- end }}
   podManagementPolicy: Parallel
   template:
     metadata:
@@ -2328,7 +2317,7 @@ spec:
         - >
           bin/apply-config-from-env.py conf/broker.conf;
           bin/gen-yml-from-env.py conf/functions_worker.yml;
-          echo "OK" > {{ if .Values.milvusV4.broker }}"/pulsar/logs/status"{{ else }}status{{ end }};
+          echo "OK" > status;
           {{- include "embedded.pulsar.broker.zookeeper.tls.settings" . | nindent 10 }}
           bin/pulsar zookeeper-shell -server {{ template "embedded.pulsar.zookeeper.connect" . }} get {{ template "embedded.pulsar.broker.znode" . }};
           while [ $? -eq 0 ]; do
@@ -3399,7 +3388,7 @@ metadata:
 data:
   clusterName: {{ template "embedded.pulsar.cluster.name" . }}
   httpNumThreads: "8"
-  statusFilePath: "{{ template "embedded.pulsar.home" . }}/{{ if .Values.milvusV4.proxy }}logs/{{ end }}status"
+  statusFilePath: "{{ template "embedded.pulsar.home" . }}/status"
   # prometheus needs to access /metrics endpoint
   webServicePort: "{{ .Values.proxy.ports.http }}"
   {{- if or (not .Values.tls.enabled) (not .Values.tls.proxy.enabled) }}
@@ -3802,10 +3791,6 @@ spec:
       component: {{ .Values.proxy.component }}
   updateStrategy:
     type: RollingUpdate
-{{- with .Values.proxy.migrationPartition }}
-    rollingUpdate:
-      partition: {{ . }}
-{{- end }}
   podManagementPolicy: Parallel
   template:
     metadata:
@@ -3950,7 +3935,7 @@ spec:
         args:
         - >
           bin/apply-config-from-env.py conf/proxy.conf &&
-          echo "OK" > {{ if .Values.milvusV4.proxy }}"/pulsar/logs/status"{{ else }}status{{ end }} &&
+          echo "OK" > status &&
           OPTS="${OPTS} -Dlog4j2.formatMsgNoLookups=true" exec bin/pulsar proxy
         ports:
         # prometheus needs to access /metrics endpoint

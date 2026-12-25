@@ -13,7 +13,7 @@
   {{- end -}}
   {{/* Freeze the source layout before applying per-step image and partition changes.
        Hash values rather than live Pod specs, which include API defaults. */}}
-  {{- if ne $s.layout "pulsarv4" -}}
+  {{- if eq $s.layout "pulsarv3" -}}
     {{- $_ := set $ctx "settingsHash" (omit $ctx.Values "enabled" | mustToJson | sha256sum) -}}
   {{- end -}}
   {{- range $component := list "broker" "proxy" "bookkeeper" "zookeeper" "autorecovery" -}}
@@ -50,7 +50,7 @@
       {{- $image = $v4 -}}
     {{- end -}}
     {{- $_ := set $flags $role (eq $image $v4) -}}
-    {{- if or (eq $image $v4) (eq $image (include "milvus.pulsar.image3" $)) -}}
+    {{- if eq $image $v4 -}}
       {{- $parts := splitList ":" $image -}}
       {{- with index $ctx.Values.images $role -}}
         {{- $_ := set . "repository" (first $parts) -}}
@@ -59,7 +59,6 @@
     {{- end -}}
   {{- end -}}
   {{- $_ := set $ctx.Values "milvusV4" $flags -}}
-  {{- $_ := set $ctx.Values "milvusLegacyBookieUpgrade" (and (eq $s.layout "pulsar") (not (hasPrefix "2." $ctx.Values.images.bookie.tag))) -}}
   {{- if $flags.broker }}{{ $_ := set $ctx.Values.pulsar_metadata "image" $ctx.Values.images.broker }}{{ end -}}
   {{- $manifest := include (printf "embedded.%s.render" $s.layout) $ctx -}}
   {{- if .Release.IsUpgrade -}}
