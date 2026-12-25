@@ -38,7 +38,7 @@
 {{- if not .Release.IsUpgrade -}}
   {{- if and $other $want }}{{ fail "Cannot install embedded Pulsar with another MQ" }}{{ end -}}
   {{- if and (not $other) (not $want) (not (hasKey $v.pulsarv3 "enabled")) (not (hasKey $v.pulsarv4 "enabled")) -}}
-    {{- $want = "pulsarv3" -}}
+    {{- $want = "pulsarv4" -}}
   {{- end -}}
   {{- $version = $want -}}
   {{- $layout = $want -}}

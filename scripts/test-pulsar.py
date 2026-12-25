@@ -40,8 +40,8 @@ def render(*options):
 class PulsarSelection(unittest.TestCase):
     def test_versions(self):
         for values, tag, layout in [
-            ("", "3.0.7", "pulsarv3"),
-            ("pulsar.enabled=false", "3.0.7", "pulsarv3"),
+            ("", "4.0.15@sha256:", "pulsarv4"),
+            ("pulsar.enabled=false", "4.0.15@sha256:", "pulsarv4"),
             ("pulsar.enabled=false,pulsarv3.enabled=false,pulsarv4.enabled=true",
              "4.0.15@sha256:", "pulsarv4"),
             ("pulsarv3.enabled=true", "3.0.7", "pulsarv3"),
