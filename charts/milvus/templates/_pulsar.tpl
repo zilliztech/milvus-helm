@@ -45,16 +45,19 @@
 {{- else -}}
   {{- $v4 := include "milvus.pulsar.image4" $ -}}
   {{- $digests := include "milvus.pulsar.imageDigests" $ | fromJson -}}
+  {{- $namespaces := list $.Release.Namespace -}}
   {{- range $key := list "pulsar" "pulsarv3" "pulsarv4" -}}
     {{- $ctx := index $.Subcharts $key -}}
     {{- $base := include (printf "embedded.%s.fullname" $key) $ctx -}}
+    {{- $namespace := include (printf "embedded.%s.namespace" $key) $ctx -}}
+    {{- $namespaces = append $namespaces $namespace -}}
     {{- $found := 0 -}}
     {{- $verifyPods := and (ne $step "hold") (eq $key "pulsarv3") -}}
     {{- range $role := list "broker" "proxy" "bookkeeper" "zookeeper" "autorecovery" -}}
       {{- $name := printf "%s-%s" $base (index $ctx.Values $role).component -}}
-      {{- $sts := lookup "apps/v1" "StatefulSet" $.Release.Namespace $name -}}
-      {{- $svc := lookup "v1" "Service" $.Release.Namespace $name -}}
-      {{- $cm := lookup "v1" "ConfigMap" $.Release.Namespace $name -}}
+      {{- $sts := lookup "apps/v1" "StatefulSet" $namespace $name -}}
+      {{- $svc := lookup "v1" "Service" $namespace $name -}}
+      {{- $cm := lookup "v1" "ConfigMap" $namespace $name -}}
       {{- if and (not $sts) (or $svc $cm) }}{{ fail (printf "Incomplete Pulsar resources for %s" $name) }}{{ end -}}
       {{- if $sts -}}
         {{- if or (not $cm) (and (ne $role "autorecovery") (not $svc)) }}{{ fail (printf "Missing Pulsar configuration or service for %s" $name) }}{{ end -}}
@@ -93,7 +96,7 @@
           {{- if not $ready }}{{ fail (printf "Wait for %s rollout" $name) }}{{ end -}}
           {{- range $i := until $n -}}
             {{- $podName := printf "%s-%d" $name $i -}}
-            {{- $pod := lookup "v1" "Pod" $.Release.Namespace $podName -}}
+            {{- $pod := lookup "v1" "Pod" $namespace $podName -}}
             {{- $updated := ge $i $part -}}
             {{- $revision := ternary $status.updateRevision $status.currentRevision $updated -}}
             {{- $allowed := ternary $digests.v4 $digests.v3 (and $updated (eq $img $v4)) -}}
@@ -111,7 +114,7 @@
           {{- end -}}
         {{- end -}}
         {{- $storage := include "milvus.pulsar.storage" $sts -}}
-        {{- $_ := set $live $imageKey (dict "name" $name "serviceName" $serviceName "originalCount" $originalCount "service" (not (empty $svc)) "storage" $storage "image" $img "partition" $part "count" $n "ready" $ready) -}}
+        {{- $_ := set $live $imageKey (dict "name" $name "namespace" $namespace "serviceName" $serviceName "originalCount" $originalCount "service" (not (empty $svc)) "storage" $storage "image" $img "partition" $part "count" $n "ready" $ready) -}}
         {{- if and (eq $key "pulsarv3") (eq $img $v4) -}}
           {{- $data := default dict $cm.data -}}
           {{- $usesV4SharedConfig := or (eq (get $data "statusFilePath") "/pulsar/logs/status") (eq (get $data "statsProviderClass") "org.apache.pulsar.metrics.prometheus.bookkeeper.PrometheusMetricsProvider") -}}
@@ -139,15 +142,20 @@
     {{- if not (or $other $disabled) }}{{ fail "Cannot confirm existing Pulsar layout. Use --dry-run=server with original values" }}{{ end -}}
     {{/* A renamed release resource cannot be discovered by its new name.
          Only consult ownership metadata on this no-layout fallback. */}}
-    {{- $sets := lookup "apps/v1" "StatefulSet" $.Release.Namespace "" -}}
-    {{- if not (hasKey $sets "items") }}{{ fail "Cannot confirm absence of embedded Pulsar. Use --dry-run=server" }}{{ end -}}
-    {{- range $sets.items -}}
-      {{- $labels := default dict .metadata.labels -}}
-      {{- $annotations := default dict .metadata.annotations -}}
-      {{- $owner := index $annotations "meta.helm.sh/release-name" -}}
-      {{- if or (eq $owner $.Release.Name) (eq $labels.release $.Release.Name) -}}
-        {{- if or (regexMatch "^pulsar(v[234])?-" (default "" $labels.chart)) (has (default "" $labels.app) (list "pulsar" "pulsarv3" "pulsarv4")) -}}
-          {{- fail "Cannot discard existing Pulsar StatefulSets. Restore the original resource names and values" -}}
+    {{- range $namespace := uniq $namespaces -}}
+      {{- $sets := lookup "apps/v1" "StatefulSet" $namespace "" -}}
+      {{- if not (hasKey $sets "items") }}{{ fail "Cannot confirm absence of embedded Pulsar. Use --dry-run=server" }}{{ end -}}
+      {{- range $sets.items -}}
+        {{- $labels := default dict .metadata.labels -}}
+        {{- $annotations := default dict .metadata.annotations -}}
+        {{- $owner := index $annotations "meta.helm.sh/release-name" -}}
+        {{- $ownerNamespace := index $annotations "meta.helm.sh/release-namespace" -}}
+        {{- $owned := and (eq $owner $.Release.Name) (eq $ownerNamespace $.Release.Namespace) -}}
+        {{- $legacy := and (not $ownerNamespace) (eq $namespace $.Release.Namespace) (or (eq $owner $.Release.Name) (eq $labels.release $.Release.Name)) -}}
+        {{- if or $owned $legacy -}}
+          {{- if or (regexMatch "^pulsar(v[234])?-" (default "" $labels.chart)) (has (default "" $labels.app) (list "pulsar" "pulsarv3" "pulsarv4")) -}}
+            {{- fail "Cannot discard existing Pulsar StatefulSets. Restore the original resource names and values" -}}
+          {{- end -}}
         {{- end -}}
       {{- end -}}
     {{- end -}}

@@ -89,7 +89,7 @@
   {{- if $flags.broker }}{{ $_ := set $ctx.Values.pulsar_metadata "image" $ctx.Values.images.broker }}{{ end -}}
   {{- $manifest := include (printf "embedded.%s.render" $s.layout) $ctx -}}
   {{- if .Release.IsUpgrade -}}
-    {{- include "milvus.pulsar.validate" (dict "manifest" $manifest "live" $s.live "step" $step) -}}
+    {{- include "milvus.pulsar.validate" (dict "manifest" $manifest "live" $s.live "step" $step "namespace" .Release.Namespace) -}}
   {{- end -}}
   {{- if and (ne $step "hold") (ne $s.live.broker.settingsHash $ctx.settingsHash) -}}
     {{- fail "Pulsar settings changed or baseline missing. Run an ordinary upgrade before migration, then keep the Pulsar layout settings and Milvus configuration unchanged throughout every step" -}}
