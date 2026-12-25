@@ -199,7 +199,7 @@ zkLedgersRootPath: "{{ .Values.metadataPrefix }}/ledgers"
 httpServerEnabled: "true"
 httpServerPort: "{{ .Values.bookkeeper.ports.http }}"
 # config the stats provider
-statsProviderClass: {{ if .Values.milvusV4.bookie }}org.apache.pulsar.metrics.prometheus.bookkeeper.PrometheusMetricsProvider{{ else }}org.apache.bookkeeper.stats.prometheus.PrometheusMetricsProvider{{ end }}
+statsProviderClass: {{ if .Values.milvusSharedV4.bookie }}org.apache.pulsar.metrics.prometheus.bookkeeper.PrometheusMetricsProvider{{ else }}org.apache.bookkeeper.stats.prometheus.PrometheusMetricsProvider{{ end }}
 # use hostname as the bookie id
 useHostNameAsBookieID: "true"
 {{- end }}
@@ -223,6 +223,9 @@ Define bookie init container : verify cluster id
 */}}
 {{- define "embedded.pulsarv3.bookkeeper.init.verify_cluster_id" -}}
 {{- if not (and .Values.volumes.persistence .Values.bookkeeper.volumes.persistence) }}
+{{- if .Values.milvusV4.bookie }}
+case "${PULSAR_PREFIX_statsProviderClass:-${statsProviderClass:-}}" in ""|org.apache.bookkeeper.stats.prometheus.PrometheusMetricsProvider) export PULSAR_PREFIX_statsProviderClass=org.apache.pulsar.metrics.prometheus.bookkeeper.PrometheusMetricsProvider ;; esac;
+{{- end }}
 bin/apply-config-from-env.py conf/bookkeeper.conf;
 {{- include "embedded.pulsarv3.bookkeeper.zookeeper.tls.settings" . -}}
 until bin/bookkeeper shell whatisinstanceid; do
@@ -232,6 +235,9 @@ bin/bookkeeper shell bookieformat -nonInteractive -force -deleteCookie || true
 {{- end }}
 {{- if and .Values.volumes.persistence .Values.bookkeeper.volumes.persistence }}
 set -e;
+{{- if .Values.milvusV4.bookie }}
+case "${PULSAR_PREFIX_statsProviderClass:-${statsProviderClass:-}}" in ""|org.apache.bookkeeper.stats.prometheus.PrometheusMetricsProvider) export PULSAR_PREFIX_statsProviderClass=org.apache.pulsar.metrics.prometheus.bookkeeper.PrometheusMetricsProvider ;; esac;
+{{- end }}
 bin/apply-config-from-env.py conf/bookkeeper.conf;
 {{- include "embedded.pulsarv3.bookkeeper.zookeeper.tls.settings" . -}}
 until bin/bookkeeper shell whatisinstanceid; do
@@ -1044,6 +1050,9 @@ spec:
         command: ["sh", "-c"]
         args:
         - >
+          {{- if .Values.milvusV4.autorecovery }}
+          case "${PULSAR_PREFIX_statsProviderClass:-${statsProviderClass:-}}" in ""|org.apache.bookkeeper.stats.prometheus.PrometheusMetricsProvider) export PULSAR_PREFIX_statsProviderClass=org.apache.pulsar.metrics.prometheus.bookkeeper.PrometheusMetricsProvider ;; esac;
+          {{- end }}
           bin/apply-config-from-env.py conf/bookkeeper.conf;
           {{- include "embedded.pulsarv3.autorecovery.zookeeper.tls.settings" . | nindent 10 }}
           OPTS="${OPTS} -Dlog4j2.formatMsgNoLookups=true" exec bin/bookkeeper autorecovery
@@ -1672,6 +1681,9 @@ spec:
         {{- if .Values.bookkeeper.additionalCommand }}
           {{ .Values.bookkeeper.additionalCommand }}
         {{- end }}
+          {{- if .Values.milvusV4.bookie }}
+          case "${PULSAR_PREFIX_statsProviderClass:-${statsProviderClass:-}}" in ""|org.apache.bookkeeper.stats.prometheus.PrometheusMetricsProvider) export PULSAR_PREFIX_statsProviderClass=org.apache.pulsar.metrics.prometheus.bookkeeper.PrometheusMetricsProvider ;; esac;
+          {{- end }}
           bin/apply-config-from-env.py conf/bookkeeper.conf;
           {{- include "embedded.pulsarv3.bookkeeper.zookeeper.tls.settings" . | nindent 10 }}
           OPTS="${OPTS} -Dlog4j2.formatMsgNoLookups=true" exec bin/pulsar bookie;
@@ -2037,7 +2049,7 @@ data:
   exposeTopicLevelMetricsInPrometheus: "true"
   numHttpServerThreads: "8"
   zooKeeperSessionTimeoutMillis: "30000"
-  statusFilePath: "{{ template "embedded.pulsarv3.home" . }}/{{ if .Values.milvusV4.broker }}logs/{{ end }}status"
+  statusFilePath: "{{ template "embedded.pulsarv3.home" . }}/{{ if .Values.milvusSharedV4.broker }}logs/{{ end }}status"
 
   # Tiered storage settings
   {{- if .Values.broker.storageOffload.driver }}
@@ -2749,6 +2761,9 @@ spec:
         args:
           - >
             {{- include "embedded.pulsarv3.broker.zookeeper.tls.settings" . | nindent 12 }}
+            {{- if .Values.milvusV4.broker }}
+            case "${PULSAR_PREFIX_statsProviderClass:-${statsProviderClass:-}}" in ""|org.apache.bookkeeper.stats.prometheus.PrometheusMetricsProvider) export PULSAR_PREFIX_statsProviderClass=org.apache.pulsar.metrics.prometheus.bookkeeper.PrometheusMetricsProvider ;; esac;
+            {{- end }}
             bin/apply-config-from-env.py conf/bookkeeper.conf;
             export BOOKIE_MEM="-Xmx128M";
             until bin/bookkeeper shell whatisinstanceid; do
@@ -2816,9 +2831,12 @@ spec:
         {{- if .Values.broker.additionalCommand }}
           {{ .Values.broker.additionalCommand }}
         {{- end }}
+          {{- if .Values.milvusV4.broker }}
+          export PULSAR_PREFIX_statusFilePath=/pulsar/logs/status;
+          {{- end }}
           bin/apply-config-from-env.py conf/broker.conf;
           bin/gen-yml-from-env.py conf/functions_worker.yml;
-          echo "OK" > {{ if .Values.milvusV4.broker }}"/pulsar/logs/status"{{ else }}status{{ end }};
+          echo "OK" > {{ if .Values.milvusV4.broker }}"$PULSAR_PREFIX_statusFilePath"{{ else }}status{{ end }};
           {{- include "embedded.pulsarv3.broker.zookeeper.tls.settings" . | nindent 10 }}
           bin/pulsar zookeeper-shell -server {{ template "embedded.pulsarv3.zookeeper.connect" . }} get {{ template "embedded.pulsarv3.broker.znode" . }};
           while [ $? -eq 0 ]; do
@@ -3125,7 +3143,7 @@ metadata:
     component: {{ .Values.proxy.component }}
 data:
   clusterName: {{ template "embedded.pulsarv3.cluster.name" . }}
-  statusFilePath: "{{ template "embedded.pulsarv3.home" . }}/{{ if .Values.milvusV4.proxy }}logs/{{ end }}status"
+  statusFilePath: "{{ template "embedded.pulsarv3.home" . }}/{{ if .Values.milvusSharedV4.proxy }}logs/{{ end }}status"
   # prometheus needs to access /metrics endpoint
   webServicePort: "{{ .Values.proxy.ports.containerPorts.http }}"
   {{- if or (not .Values.tls.enabled) (not .Values.tls.proxy.enabled) }}
@@ -3785,8 +3803,11 @@ spec:
         {{- if .Values.proxy.additionalCommand }}
           {{ .Values.proxy.additionalCommand }}
         {{- end }}
+          {{- if .Values.milvusV4.proxy }}
+          export PULSAR_PREFIX_statusFilePath=/pulsar/logs/status;
+          {{- end }}
           bin/apply-config-from-env.py conf/proxy.conf &&
-          echo "OK" > {{ if .Values.milvusV4.proxy }}"/pulsar/logs/status"{{ else }}status{{ end }} &&
+          echo "OK" > {{ if .Values.milvusV4.proxy }}"$PULSAR_PREFIX_statusFilePath"{{ else }}status{{ end }} &&
           OPTS="${OPTS} -Dlog4j2.formatMsgNoLookups=true" exec bin/pulsar proxy
         ports:
         # prometheus needs to access /metrics endpoint
