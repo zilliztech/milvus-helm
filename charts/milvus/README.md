@@ -625,13 +625,132 @@ The following table lists the configurable parameters of the Text Embeddings Inf
 
 ### Pulsar Configuration
 
-This version of the chart includes the dependent Pulsar chart in the charts/ directory.
-- `pulsar-v3.3.0` is used for Pulsar v3
-- `pulsar-v2.7.8` is used for Pulsar v2
+New embedded installations default to Apache Pulsar 3.0.7. Set `pulsarv4.enabled=true` for 4.0.15. Select one
+version or leave the switches unset. Each new installation uses a separate
+chart and configuration section.
 
-Since milvus chart version 4.2.21, pulsar v3 is supported, but pulsar v2 will be still used by default until the release of Milvus v2.5.0. 
+| Settings | Subchart | Broker | Resource prefix |
+| --- | --- | --- | --- |
+| `pulsar` | pulsarv2 2.7.8 | 2.9.5 | RELEASE-pulsar |
+| `pulsarv3` | pulsar 3.3.0 | 3.0.7 | RELEASE-pulsarv3 |
+| `pulsarv4` | pulsarv4 4.8.0 | 4.0.15 | RELEASE-pulsarv4 |
 
-We recommend creating new instances with pulsar v3 to avoid security vulnerabilities & some bugs in pulsar v2. To use pulsar v3, set `pulsarv3.enabled` to `true` and `pulsar.enabled` to `false`. Set other values for pulsar v3 under `pulsarv3` field.
+The 4.8.0 subchart requires Kubernetes 1.25+. Its upstream appVersion is
+5.0.0. Milvus pins the Pulsar image to 4.0.15 by digest and disables the
+StatefulSet replacement hooks. New broker and ZooKeeper StatefulSets use
+headless governing Services. Ordinary upgrades preserve existing 2.x and
+3.x installations. Rolling upgrades from 3.x retain the original subchart,
+names, Services and storage.
+Continue using the original layout's settings for replicas and volumes after
+migration. Only the target switch and migration steps use `pulsarv4`.
+
+| Embedded version | Example |
+| --- | --- |
+| 4.0.15 | `--set pulsar.enabled=false,pulsarv3.enabled=false,pulsarv4.enabled=true` |
+| 3.0.7 | `--set pulsar.enabled=false,pulsarv3.enabled=true` |
+| 2.9.5 | `--set pulsar.enabled=true,pulsarv3.enabled=false` |
+
+Ordinary upgrades preserve the detected layout and major version. Keep
+the original release overrides, including custom names, namespaces, replica counts and
+external MQ settings. The chart reads the release's StatefulSets, Services
+and ConfigMaps. Migration also requires read access to Pods. For an upgrade
+preview, use Helm 3.14+ with `--dry-run=server`. Offline rendering cannot
+identify an existing cluster. A historical external Pulsar release may
+still own an embedded cluster. Keep the external settings throughout
+ordinary upgrades and any explicit staged migration of that cluster.
+Migration changes only the embedded stack. An external-only release
+cannot add a stack during upgrade.
+Helm reads Pulsar resources in the namespace configured for each subchart,
+which defaults to the release namespace. When those namespaces differ,
+Milvus connects to the embedded Proxy using its Service name and namespace.
+When no layout matches a disabled
+or external route, Helm needs permission to list StatefulSets in those
+namespaces and in the release namespace to check for renamed resources.
+Keep positive replica counts for all enabled roles. Ordinary upgrades
+honor changes to `autorecovery.replicaCount` and preserve installations
+with `components.autorecovery=false` and no AutoRecovery resources.
+Staged migration requires AutoRecovery and controls its replica count
+until the migration finishes. Restore a previously scaled-down broker by setting
+its replica count to a positive value in an ordinary upgrade.
+
+#### Rolling upgrade from Pulsar 3.0.7 to 4.0.15
+
+For Pulsar 2.x, follow the [existing offline upgrade to 3.x](https://milvus.io/docs/upgrade-pulsar-v3.md#Stop-Milvus-and-delete-Pulsar-V2)
+first. Verify service recovery and existing data on 3.x. Direct 2.x to
+4.x upgrades are unsupported. The following steps require the `pulsarv3`
+layout and a healthy AutoRecovery StatefulSet.
+
+Use a maintenance window. Test the procedure on a restored copy first.
+Verify the source image digests, all replicas, BookKeeper ledger health,
+subscription cursors and backlog. Stop writers, record the acknowledged
+IDs and take a consistent backup of ZooKeeper, BookKeeper, etcd and object
+storage. Check that the backup can be restored before starting. Keep
+ZooKeeper on its original image throughout. Service interruptions are
+possible, especially with a single proxy. Measure downtime separately
+from the write pause. Save expected keys and values outside the cluster.
+
+First perform an ordinary upgrade with the original values and confirm
+that the old version is healthy. This records a settings digest on the
+broker StatefulSet. Keep the source layout settings and the rendered
+Milvus configuration, including external Pulsar and WAL overrides,
+unchanged through finish. The version switches in the command below are
+allowed. If the digest differs mid-migration, restore the original values
+before retrying. Set `R`, `NS` and `CHART` to the release,
+namespace and candidate package. Use this command once per step.
+Use the same chart package from the initial baseline through `hold`.
+
+```sh
+helm upgrade "$R" "$CHART" -n "$NS" --reset-then-reuse-values \
+  --set pulsar.enabled=false,pulsarv3.enabled=false,pulsarv4.enabled=true \
+  --set-string "pulsarv4.upgrade.hop=$HOP,pulsarv4.upgrade.step=$STEP" \
+  --set "pulsarv4.upgrade.partition=$PARTITION"
+```
+
+Run the following sequence with `HOP=4.0.15` from a healthy 3.0.7 cluster. Retain the
+original release name and storage layout. Do not switch subchart aliases.
+
+| STEP | PARTITION | Check before proceeding |
+| --- | --- | --- |
+| prepare | 0 | AutoRecovery has stopped |
+| bookies | N-1 down to 0 | Each updated bookie is writable and ledgers are healthy |
+| recovery | 0 | AutoRecovery is running and replication has caught up |
+| brokers | N-1 down to 0 | Each broker is ready and serves the expected version |
+| proxies | N-1 down to 0 | Proxies are ready, existing subscriptions work and confirmed rows match |
+
+N is the current replica count of the role being rolled. For three
+bookies, issue three separate upgrades with partitions 2, 1 and 0.
+Each new Pod revision supplies its own BookKeeper metrics provider and
+broker or proxy status path. The shared ConfigMaps retain the source
+settings throughout the rollout so a pod below the partition can restart
+with the correct settings.
+Check `kubectl rollout status` for the affected StatefulSet and verify
+its Pods, images and revisions after every command. The chart recognizes
+the pinned OCI index, its Linux amd64 and arm64 manifests, and their
+configuration digests when the runtime reports them. Keep writers paused
+if any check fails. Resolve the failure before retrying the same step.
+If recovery requires the previous storage format, restore all stores from
+the same checkpoint in isolation and reconcile acknowledged writes before
+cutover. Helm rollback cannot restore persistent data.
+
+After the final proxy rollout run `STEP=finish` with partition 0. This records
+completion on the broker StatefulSet after checking the final rollout.
+Then run `STEP=hold` with `HOP=auto` and partition 0. Ordinary upgrades
+remain blocked between `prepare` and a successful `finish`. Verify the original
+subscription and outstanding messages. After Milvus restarts, reconnect
+with a fresh SDK client and read the original collection using strong
+consistency before writing anything. Check all acknowledged keys, values,
+updates and deletes without reimporting data. Test new writes on separate
+keys and repeat an ordinary upgrade twice, checking the original batch,
+search results and 4.x routing each time before resuming clients.
+
+The two original archives are checked in unchanged. Helm resolves dependency
+conditions before it can inspect the running release. To defer selection,
+`scripts/vendor-pulsar.py` generates namespaced templates and defaults from
+the original archives and packages the independent 4.x dependency. Keep
+`renderRawPulsarCharts` false to prevent duplicate rendering. Run
+`python3 scripts/vendor-pulsar.py --sources-only` before a local dependency
+build to verify generated sources and prepare the vendor directories offline.
+Use the same command without the flag to regenerate after a source change.
 
 You can find more information at:
 * [https://pulsar.apache.org/charts](https://pulsar.apache.org/charts)

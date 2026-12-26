@@ -18,7 +18,7 @@ minio:
     size: 40Gi
 pulsar:
   enabled: false
-pulsarv3:
+pulsarv4:
   enabled: true
   autorecovery:
     resources:

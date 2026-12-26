@@ -1,0 +1,98 @@
+{{- $s := include "milvus.pulsar.selection" . | fromJson -}}
+{{- if $s.layout -}}
+  {{- $ctx := deepCopy (index .Subcharts $s.layout) -}}
+  {{- $step := default "hold" (default dict .Values.pulsarv4.upgrade).step -}}
+  {{- $flags := dict -}}
+  {{- $v4 := include "milvus.pulsar.image4" . -}}
+  {{- if eq $s.layout "pulsarv4" -}}
+    {{- $_ := set $ctx.Values "defaultPulsarImageRepository" "apachepulsar/pulsar" -}}
+    {{- $_ := set $ctx.Values "defaultPulsarImageTag" (trimPrefix "apachepulsar/pulsar:" $v4) -}}
+    {{- range $component := list "broker" "zookeeper" -}}
+      {{- $_ := set (index $ctx.Values $component) "statefulsetUpgrade" (dict "enabled" false) -}}
+    {{- end -}}
+  {{- end -}}
+  {{/* Freeze source settings and the actual Milvus ConfigMap (including overrides).
+       The version switches and per-step overrides must leave this digest unchanged. */}}
+  {{- if eq $s.layout "pulsarv3" -}}
+    {{- $configHash := include (print $.Template.BasePath "/configmap.yaml") $ | sha256sum -}}
+    {{- $walOverrides := ternary (pick .Values.streamingNode "extraEnv" "groups") (pick .Values.standalone "extraEnv") .Values.cluster.enabled -}}
+    {{- $settings := dict "pulsar" (omit $ctx.Values "enabled") "milvusConfig" $configHash "walOverrides" $walOverrides -}}
+    {{- $_ := set $ctx "settingsHash" ($settings | mustToJson | sha256sum) -}}
+    {{- if .Release.IsUpgrade -}}
+      {{- $phase := $s.live.broker.migrationPhase -}}
+      {{- if eq $step "finish" -}}
+        {{- $phase = "finished" -}}
+      {{- else if ne $step "hold" -}}
+        {{- $phase = "rolling" -}}
+      {{- else if and (not $phase) (eq $s.live.broker.image $v4) -}}
+        {{/* The resolver verified the live rollout of this unmarked release. */}}
+        {{- $phase = "finished" -}}
+      {{- end -}}
+      {{- $_ := set $ctx "migrationPhase" $phase -}}
+    {{- end -}}
+  {{- end -}}
+  {{- range $component := list "broker" "proxy" "bookkeeper" "zookeeper" "autorecovery" -}}
+    {{- if and $.Release.IsInstall (not (index $ctx.Values.components $component)) -}}
+      {{- if eq $component "autorecovery" }}{{ continue }}{{ end -}}
+      {{- fail (printf "Embedded Pulsar requires %s" $component) -}}
+    {{- end -}}
+    {{- if and $.Release.IsUpgrade (eq $component "autorecovery") (not $s.live.autorecovery) }}{{ continue }}{{ end -}}
+    {{- if lt (int (index $ctx.Values $component).replicaCount) 1 }}{{ fail (printf "Expected a positive replica count for %s" $component) }}{{ end -}}
+  {{- end -}}
+  {{- if .Release.IsUpgrade -}}
+    {{- $_ := set $ctx.Values "initialize" false -}}
+    {{- if ne $step "hold" -}}
+      {{- if not $s.live.autorecovery.count -}}
+        {{- $annotations := default dict $ctx.Values.autorecovery.annotations -}}
+        {{- $_ := set $annotations "milvus.io/pulsar-recovery-replicas" (toString $s.live.autorecovery.originalCount) -}}
+        {{- $_ := set $ctx.Values.autorecovery "annotations" $annotations -}}
+      {{- end -}}
+      {{- $_ := set $ctx.Values.autorecovery "replicaCount" $s.live.autorecovery.count -}}
+    {{- end -}}
+  {{- end -}}
+  {{- range $role := list "broker" "bookie" "proxy" "autorecovery" "zookeeper" "toolset" "functions" -}}
+    {{- $state := index $s.live $role -}}
+    {{- $image := "" -}}
+    {{- if $state -}}
+      {{- $image = $state.image -}}
+      {{- $component := index $ctx.Values (ternary "bookkeeper" $role (eq $role "bookie")) -}}
+      {{- if eq $role "bookie" -}}
+        {{- if $state.partition }}{{ $_ := set $component.updateStrategy "rollingUpdate" (dict "partition" $state.partition) }}{{ end -}}
+      {{- else -}}
+        {{- $_ := set $component "migrationPartition" $state.partition -}}
+      {{- end -}}
+    {{- else if eq $s.version "pulsarv4" -}}
+      {{- $image = $v4 -}}
+    {{- end -}}
+    {{- $_ := set $flags $role (eq $image $v4) -}}
+    {{- if eq $image $v4 -}}
+      {{- $parts := splitList ":" $image -}}
+      {{- with index $ctx.Values.images $role -}}
+        {{- $_ := set . "repository" (first $parts) -}}
+        {{- $_ := set . "tag" (join ":" (rest $parts)) -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+  {{- $_ := set $ctx.Values "milvusV4" $flags -}}
+  {{/* Releases converted by an earlier chart can still have v4 settings in the
+       shared maps. Preserve them on ordinary upgrades of fully migrated releases. */}}
+  {{- if eq $s.layout "pulsarv3" -}}
+    {{- $shared := dict -}}
+    {{- $phase := dig "broker" "migrationPhase" "" $s.live -}}
+    {{- if and (or (eq $step "hold") (eq $phase "finished")) (eq (dig "broker" "image" "" $s.live) $v4) -}}
+      {{- range $role := list "bookie" "broker" "proxy" -}}
+        {{- $_ := set $shared $role (dig $role "usesV4SharedConfig" false $s.live) -}}
+      {{- end -}}
+    {{- end -}}
+    {{- $_ := set $ctx.Values "milvusSharedV4" $shared -}}
+  {{- end -}}
+  {{- if $flags.broker }}{{ $_ := set $ctx.Values.pulsar_metadata "image" $ctx.Values.images.broker }}{{ end -}}
+  {{- $manifest := include (printf "embedded.%s.render" $s.layout) $ctx -}}
+  {{- if .Release.IsUpgrade -}}
+    {{- include "milvus.pulsar.validate" (dict "manifest" $manifest "live" $s.live "step" $step "namespace" .Release.Namespace) -}}
+  {{- end -}}
+  {{- if and (ne $step "hold") (ne $s.live.broker.settingsHash $ctx.settingsHash) -}}
+    {{- fail "Pulsar settings changed or baseline missing. Run an ordinary upgrade before migration, then keep the Pulsar layout settings and Milvus configuration unchanged throughout every step" -}}
+  {{- end -}}
+  {{- $manifest -}}
+{{- end -}}

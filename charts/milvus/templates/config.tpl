@@ -79,6 +79,7 @@ minio:
   useVirtualHost: {{ .Values.minio.useVirtualHost }}
 {{- end }}
 
+{{- $route := (include "milvus.pulsar.selection" . | fromJson).route -}}
 {{- if .Values.externalPulsar.enabled }}
 
 mq:
@@ -95,7 +96,7 @@ pulsar:
   authPlugin: {{ .Values.externalPulsar.authPlugin }}
   authParams: {{ .Values.externalPulsar.authParams }}
 
-{{- else if .Values.pulsar.enabled }}
+{{- else if eq $route "pulsar" }}
 
 mq:
   type: pulsar
@@ -103,11 +104,7 @@ mq:
 messageQueue: pulsar
 
 pulsar:
-{{- if contains .Values.pulsar.name .Release.Name }}
-  address: {{ .Release.Name }}-proxy
-{{- else }}
-  address: {{ .Release.Name }}-{{ .Values.pulsar.name }}-proxy
-{{- end }}
+  address: {{ include "milvus.pulsar.proxyAddress" (dict "layout" $route "chart" .Subcharts.pulsar) }}
   port: {{ .Values.pulsar.proxy.ports.pulsar }}
   maxMessageSize: {{ .Values.pulsar.maxMessageSize }}
 
@@ -119,7 +116,8 @@ mq:
 messageQueue: woodpecker
 
 
-{{- else if .Values.pulsarv3.enabled }}
+{{- else if or (eq $route "pulsarv3") (eq $route "pulsarv4") }}
+{{- $cfg := index .Values $route }}
 
 mq:
   type: pulsar
@@ -127,13 +125,9 @@ mq:
 messageQueue: pulsar
 
 pulsar:
-{{- if contains .Values.pulsarv3.name .Release.Name }}
-  address: {{ .Release.Name }}-proxy
-{{- else }}
-  address: {{ .Release.Name }}-{{ .Values.pulsarv3.name }}-proxy
-{{- end }}
-  port: {{ .Values.pulsarv3.proxy.ports.pulsar }}
-  maxMessageSize: {{ .Values.pulsarv3.broker.configData.maxMessageSize }}
+  address: {{ include "milvus.pulsar.proxyAddress" (dict "layout" $route "chart" (index .Subcharts $route)) }}
+  port: {{ $cfg.proxy.ports.pulsar }}
+  maxMessageSize: {{ $cfg.broker.configData.maxMessageSize }}
 {{- end }}
 
 {{- if .Values.externalKafka.enabled }}

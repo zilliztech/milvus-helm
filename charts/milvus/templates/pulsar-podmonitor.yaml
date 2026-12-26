@@ -1,4 +1,4 @@
-{{- if .Values.pulsar.enabled }}
+{{- if eq (include "milvus.pulsar.selection" . | fromJson).layout "pulsar" }}
 {{- if .Values.pulsar.broker.podMonitor.enabled }}
 ---
 apiVersion: monitoring.coreos.com/v1
